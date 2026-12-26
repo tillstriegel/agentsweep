@@ -1,0 +1,78 @@
+<p align="center">
+  <img src="docs/icon.png" width="88" height="88" alt="">
+</p>
+
+<h1 align="center">AgentSweep</h1>
+
+<p align="center">
+  Track AI agent storage from the macOS menu bar.<br>
+  Review old caches and check which development files you can rebuild.
+</p>
+
+<p align="center">
+  <strong><a href="https://github.com/tillstriegel/agentsweep/releases/download/v1.1/AgentSweep-macOS.zip">Download for Apple silicon</a></strong>
+  &nbsp; · &nbsp; <a href="https://github.com/tillstriegel/agentsweep/releases/tag/v1.1">Release notes</a>
+  &nbsp; · &nbsp; <a href="docs/guide.md">User guide</a>
+  &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/light-overview.png" width="48%" alt="Agents tab with disk usage by tool, older caches and locked chat history">
+  &nbsp;
+  <img src="docs/screenshots/dark-development.png" width="48%" alt="Development tab with Python environments, Xcode builds, Node dependencies and the pnpm store">
+</p>
+
+<p align="center"><em>Agents and Development in the macOS menu bar. All screenshots use sample data.</em></p>
+
+## Find what grew
+
+Click the broom in your menu bar to see the largest sources first. Select a folder to reveal it in Finder, or open **Storage activity** to see how each agent’s disk usage changed over the last 30 days.
+
+| View | What you can inspect |
+| --- | --- |
+| **Agents** | Codex, Claude Code, Hermes, Gemini, Cursor, ChatGPT, Copilot and [other supported tools](Sources/Core/Catalog.swift) |
+| **Development** | `node_modules`, Python virtual environments and bytecode, `.next`, `dist`, Swift, Xcode, Rust and Gradle builds |
+| **Shared caches** | npm, pnpm, pip, uv, Cargo, Gradle, Playwright browser installs and local Docker Desktop build records |
+
+The totals include protected files. Some locations appear in both tabs. Open **Development** to start a project scan or add your own project folders.
+
+## Choose what goes
+
+**Scans never start a cleanup.** AgentSweep selects recognized agent caches older than seven days by default. Inspect individual files or change the age before you confirm.
+
+- **Logs and chats stay locked.** Each review requires a fresh opt-in, an explicit selection and a separate confirmation. The minimum age is 30 days.
+- **Development cleanup starts empty.** To remove an entire dependency or build folder, you need a matching copy from a separate build. A lockfile alone is insufficient. For Python bytecode, AgentSweep compiles the source in memory and compares the result without running the project.
+- **Review before moving files to Trash.** AgentSweep checks the selection again before moving it and never empties Trash. Pruning with Docker, uv or pnpm bypasses Trash and requires separate approval.
+
+<p align="center">
+  <img src="docs/screenshots/light-review.png" width="48%" alt="Cleanup review with recognized caches selected and Include logs and chats switched off">
+  &nbsp;
+  <img src="docs/screenshots/dark-verified.png" width="48%" alt="Node dependencies verified against a separate build, showing the matching folder and how to rebuild">
+</p>
+
+[See the verification rules for each file type](docs/guide.md#what-qualifies) · [View activity and batch review screenshots](docs/guide.md)
+
+## Install
+
+1. [Download AgentSweep 1.1](https://github.com/tillstriegel/agentsweep/releases/download/v1.1/AgentSweep-macOS.zip) for **Apple silicon running macOS 14 or later**.
+2. Unzip the download, move `AgentSweep.app` to Applications and open it.
+3. Click the broom in the menu bar. The first agent scan starts automatically.
+
+The app is signed locally and has no Apple notarization. macOS may block it on first launch. The [release notes](https://github.com/tillstriegel/agentsweep/releases/tag/v1.1) explain how to check the ZIP’s SHA-256 checksum. You can also [build the app yourself](#build-from-source).
+
+## Privacy
+
+AgentSweep runs locally. The agent scan reads file names and metadata. It does not read conversation contents. Development verification reads relevant source files, manifests and cached output. Settings, added scan folders and up to 30 days of size totals stay on your Mac. No account is required.
+
+## Build from source
+
+Use Swift 6 and the macOS SDK from Xcode or Apple's Command Line Tools. The app has no third-party package dependencies.
+
+```sh
+git clone https://github.com/tillstriegel/agentsweep.git
+cd agentsweep
+./build.sh test
+./build.sh release
+```
+
+The build produces `dist/AgentSweep.app` and a ZIP for your Mac’s architecture. If a previous build exists, the script prints a new output path. The [test and preview commands](docs/guide.md#build-and-test) use simulated cleanup actions.

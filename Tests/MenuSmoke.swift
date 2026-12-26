@@ -1,0 +1,161 @@
+import SwiftUI
+
+// This target links the preview's simulated Trash adapter and uses an in-memory sample.
+@main
+@MainActor
+struct MenuSmoke {
+    static func main() {
+        let app = NSApplication.shared
+        let model = SweepModel(defaults: nil)
+        model.display(Preview.example(), finished: true)
+        let controller = StatusController(model: model)
+        app.delegate = controller
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            try await Task.sleep(for: .milliseconds(1200))
+            guard let button = controller.item?.button, let window = controller.visibleWindow,
+                  window.isVisible, window.frame.width >= Panel.width else {
+                print("FAIL  The status item did not open a visible panel.")
+                exit(1)
+            }
+            print("PASS  Status item, visible panel and panel size", window.frame)
+            if let view = window.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds),
+               let target = CommandLine.arguments.dropFirst().first {
+                view.cacheDisplay(in: view.bounds, to: image)
+                try image.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: target))
+            }
+            model.menuSize = true
+            precondition(button.title.contains(sizeText(model.cacheTotal.bytes)))
+            let dev = model.development
+            let sample = Preview.development()
+            dev.display(sample)
+            let content = window.contentView!
+            @MainActor func click(_ x: CGFloat, _ top: CGFloat) async throws {
+                let point = NSPoint(x: x, y: content.isFlipped ? top : content.bounds.height - top)
+                let location = content.convert(point, to: nil)
+                for eventType in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = NSEvent.mouseEvent(with: eventType, location: location, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                    app.postEvent(event, atStart: false)
+                }
+                try await Task.sleep(for: .milliseconds(260))
+            }
+            try await click(256, 61)
+            guard case .development = model.screen else { print("FAIL  Development tab"); exit(1) }
+            try await click(135, 292)
+            guard case .group(.environment) = dev.page else { print("FAIL  Group selection"); exit(1) }
+            try await click(160, 160)
+            guard case .detail = dev.page, dev.plan == nil else { print("FAIL  Project details"); exit(1) }
+            dev.showConfirmation()
+            guard case .detail = dev.page else { print("FAIL  Unverified confirmation"); exit(1) }
+            let verified = Preview.developmentPlan(sample)
+            dev.preview(verified)
+            dev.showConfirmation()
+            dev.confirm(retention: model.retention)
+            guard case .confirm = dev.page else { print("FAIL  Missing project confirmation"); exit(1) }
+            dev.acknowledged = true
+            model.closePanel()
+            precondition(!dev.acknowledged && dev.plan == nil && dev.selected.isEmpty)
+            dev.previewBatch([verified])
+            dev.inspect(verified)
+            guard case .detail = dev.page, dev.plan == verified else { print("FAIL  Missing recovery copy"); exit(1) }
+            dev.leaveItem(verified.item)
+            guard case .batch(.node) = dev.page, dev.plan == nil, dev.selected.isEmpty else {
+                print("FAIL  Project search should return to matches without a selection")
+                exit(1)
+            }
+            dev.close()
+            let matches = Preview.batch()
+            dev.previewBatch(matches)
+            precondition(dev.selected.isEmpty)
+            dev.selected.insert(matches[0].item.path)
+            dev.inspect(matches[0])
+            dev.leaveContents(matches[0].item)
+            precondition(dev.selectedPlans == [matches[0]] && dev.plan == nil)
+            dev.page = .batchConfirm(.bytecode)
+            dev.confirmBatch(retention: model.retention)
+            guard case .batchConfirm = dev.page else { print("FAIL  Missing batch consent"); exit(1) }
+            dev.acknowledged = true
+            dev.confirmBatch(retention: model.retention)
+            try await Task.sleep(for: .milliseconds(300))
+            guard case .result(let bulk) = dev.page, bulk.moved == matches[0].space else {
+                print("FAIL  Simulated batch included unselected data")
+                exit(1)
+            }
+            print("PASS  Batch starts empty, preserves selection and processes only checked files")
+            dev.page = .overview
+            dev.preview(verified)
+            dev.showConfirmation()
+            dev.acknowledged = true
+            dev.confirm(retention: model.retention)
+            try await Task.sleep(for: .milliseconds(300))
+            guard case .result(let receipt) = dev.page, receipt.moved == verified.space else {
+                print("FAIL  Simulated development action")
+                exit(1)
+            }
+            print("PASS  Development tab, group and project controls, no unverified actions, consent and simulated move")
+            dev.page = .overview
+            model.screen = .overview
+            model.beginReview()
+            model.setHistory(true)
+            let group = model.review!.groups.first { $0.id.kind == .chats }!
+            model.select(group.items, true)
+            model.showConfirmation()
+            model.confirmMove()
+            guard case .confirmation = model.screen else { fatalError("Missing opt-in check") }
+            model.historyAcknowledged = true
+            controller.dismiss()
+            try await Task.sleep(for: .milliseconds(450))
+            precondition(model.review == nil && !model.historyAcknowledged && controller.visibleWindow == nil)
+            button.performClick(nil)
+            try await Task.sleep(for: .milliseconds(350))
+            precondition(controller.visibleWindow?.isVisible == true)
+            model.beginReview()
+            precondition(model.review?.historyEnabled == false)
+            print("PASS  Closing and reopening the menu clears the history selection and consent")
+            controller.dismiss()
+            try await Task.sleep(for: .milliseconds(350))
+
+            // Exercise the anchored popover even on a Mac with no free space in the menu bar.
+            let frame = NSScreen.main!.visibleFrame
+            let anchor = NSPanel(contentRect: NSRect(x: frame.midX, y: frame.maxY - 28, width: 30, height: 24),
+                                 styleMask: .borderless, backing: .buffered, defer: false)
+            anchor.isOpaque = false
+            anchor.backgroundColor = .clear
+            anchor.hasShadow = false
+            let view = NSView(frame: NSRect(x: 0, y: 0, width: 30, height: 24))
+            anchor.contentView = view
+            anchor.orderFront(nil)
+            controller.present(from: view)
+            try await Task.sleep(for: .milliseconds(350))
+            guard let popover = controller.visibleWindow, popover.isVisible,
+                  abs(popover.frame.midX - anchor.frame.midX) < 70 else {
+                print("FAIL  Anchored popover did not open by its button")
+                exit(1)
+            }
+            print("PASS  Native popover at a visible anchor")
+            model.beginReview()
+            model.setHistory(true)
+            model.select(group.items, true)
+            model.setAge(days: 14)
+            precondition(model.review?.historyEnabled == false && model.review?.selected.allSatisfy { $0.kind == .cache } == true)
+            model.showConfirmation()
+            let expected = model.review!.selected.space
+            model.confirmMove()
+            for _ in 0..<120 {
+                try await Task.sleep(for: .milliseconds(50))
+                if case .done(let receipt) = model.screen {
+                    precondition(receipt.moved == expected && receipt.failures == 0 && receipt.changed == 0)
+                    print("PASS  The simulated confirmation processed \(expected.count) cache entries")
+                    controller.dismiss()
+                    app.terminate(nil)
+                    return
+                }
+            }
+            print("FAIL  The simulated operation did not complete.")
+            exit(1)
+        }
+        withExtendedLifetime(controller) { app.run() }
+    }
+}
