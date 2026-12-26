@@ -12,9 +12,9 @@ Click the broom icon to open the panel. If the menu bar has no room for the icon
 - Select a source to inspect its folders. The folder buttons reveal items in Finder.
 
 <p align="center">
-  <img src="screenshots/light-activity.png" width="47%" alt="Storage activity showing a 30-day view and change by source">
+  <img src="screenshots/light-activity.png" width="356" alt="Storage activity showing a 30-day view and change by source">
   &nbsp;
-  <img src="screenshots/dark-batch.png" width="47%" alt="Two of four verified Python bytecode folders selected for review">
+  <img src="screenshots/dark-batch.png" width="356" alt="Two of four verified Python bytecode folders selected for review">
 </p>
 
 _Sample data. The activity chart tracks agent storage. The file selection shows a separate development review._

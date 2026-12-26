@@ -11,15 +11,15 @@
 
 <p align="center">
   <strong><a href="https://github.com/tillstriegel/agentsweep/releases/download/v1.1/AgentSweep-macOS.zip">Download for Apple silicon</a></strong>
-  &nbsp; · &nbsp; <a href="https://github.com/tillstriegel/agentsweep/releases/tag/v1.1">Release notes</a>
-  &nbsp; · &nbsp; <a href="docs/guide.md">User guide</a>
-  &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a>
+  &nbsp;&nbsp; <a href="https://github.com/tillstriegel/agentsweep/releases/tag/v1.1">Release&nbsp;notes</a>
+  &nbsp;&nbsp; <a href="docs/guide.md">User&nbsp;guide</a>
+  &nbsp;&nbsp; <a href="#build-from-source">Build&nbsp;from&nbsp;source</a>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/light-overview.png" width="48%" alt="Agents tab with disk usage by tool, older caches and locked chat history">
+  <img src="docs/screenshots/light-overview.png" width="356" alt="Agents tab with disk usage by tool, older caches and locked chat history">
   &nbsp;
-  <img src="docs/screenshots/dark-development.png" width="48%" alt="Development tab with Python environments, Xcode builds, Node dependencies and the pnpm store">
+  <img src="docs/screenshots/dark-development.png" width="356" alt="Development tab with Python environments, Xcode builds, Node dependencies and the pnpm store">
 </p>
 
 <p align="center"><em>Agents and Development in the macOS menu bar. All screenshots use sample data.</em></p>
@@ -45,9 +45,9 @@ The totals include protected files. Some locations appear in both tabs. Open **D
 - **Review before moving files to Trash.** AgentSweep checks the selection again before moving it and never empties Trash. Pruning with Docker, uv or pnpm bypasses Trash and requires separate approval.
 
 <p align="center">
-  <img src="docs/screenshots/light-review.png" width="48%" alt="Cleanup review with recognized caches selected and Include logs and chats switched off">
+  <img src="docs/screenshots/light-review.png" width="356" alt="Cleanup review with recognized caches selected and Include logs and chats switched off">
   &nbsp;
-  <img src="docs/screenshots/dark-verified.png" width="48%" alt="Node dependencies verified against a separate build, showing the matching folder and how to rebuild">
+  <img src="docs/screenshots/dark-verified.png" width="356" alt="Node dependencies verified against a separate build, showing the matching folder and how to rebuild">
 </p>
 
 [See the verification rules for each file type](docs/guide.md#what-qualifies) · [View activity and batch review screenshots](docs/guide.md)
