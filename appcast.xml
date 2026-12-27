@@ -1,8 +1,12 @@
-<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <title>AgentSweep Updates</title>
     <link>https://github.com/tillstriegel/agentsweep/releases</link>
     <sparkle:bundleIdentifier>local.agentsweep.AgentSweep</sparkle:bundleIdentifier>
   </channel>
-</rss>
+</rss><!-- sparkle-signatures:
+edSignature: MjZcCYtOrJqRKxlXatvUXceSuvH+jbHXbvBPkvRZ8vJnxE6pWBvS4Py/SgbUHIMq15Ar4BtLZG0m8/8/RwMUCQ==
+length: 602
+-->
