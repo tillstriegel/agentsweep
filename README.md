@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/tillstriegel/agentsweep/releases/download/v1.1/AgentSweep-macOS.zip">Download for Apple silicon</a></strong>
-  &nbsp;&nbsp; <a href="https://github.com/tillstriegel/agentsweep/releases/tag/v1.1">Release&nbsp;notes</a>
+  <strong><a href="https://github.com/tillstriegel/agentsweep/releases/latest/download/AgentSweep-macOS.zip">Download for Apple silicon</a></strong>
+  &nbsp;&nbsp; <a href="https://github.com/tillstriegel/agentsweep/releases/latest">Release&nbsp;notes</a>
   &nbsp;&nbsp; <a href="docs/guide.md">User&nbsp;guide</a>
   &nbsp;&nbsp; <a href="#build-from-source">Build&nbsp;from&nbsp;source</a>
 </p>
@@ -54,11 +54,11 @@ The totals include protected files. Some locations appear in both tabs. Open **D
 
 ## Install
 
-1. [Download AgentSweep 1.1](https://github.com/tillstriegel/agentsweep/releases/download/v1.1/AgentSweep-macOS.zip) for **Apple silicon running macOS 14 or later**.
+1. [Download AgentSweep](https://github.com/tillstriegel/agentsweep/releases/latest/download/AgentSweep-macOS.zip) for **Apple silicon running macOS 14 or later**.
 2. Unzip the download, move `AgentSweep.app` to Applications and open it.
 3. Click the broom in the menu bar. The first agent scan starts automatically.
 
-The app is signed locally and has no Apple notarization. macOS may block it on first launch. The [release notes](https://github.com/tillstriegel/agentsweep/releases/tag/v1.1) explain how to check the ZIP’s SHA-256 checksum. You can also [build the app yourself](#build-from-source).
+The app is signed locally and has no Apple notarization. macOS may block it on first launch. The [release notes](https://github.com/tillstriegel/agentsweep/releases/latest) explain how to check the ZIP’s SHA-256 checksum. You can also [build the app yourself](#build-from-source).
 
 ## Privacy
 
@@ -76,3 +76,7 @@ cd agentsweep
 ```
 
 The build produces `dist/AgentSweep.app` and a ZIP for your Mac’s architecture. If a previous build exists, the script prints a new output path. The [test and preview commands](docs/guide.md#build-and-test) use simulated cleanup actions.
+
+## Updates
+
+After installing the first update-enabled release manually, use **Check for Updates…** in the menu bar icon’s right-click menu. You can opt into automatic checks; installing an update always requires your choice. Update archives and the feed are signed; your app data remains local. See [the maintainer release procedure](docs/updates.md).

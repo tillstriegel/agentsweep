@@ -19,14 +19,20 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1</string>
+    <string>1.2.0</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>SUFeedURL</key><string>https://raw.githubusercontent.com/tillstriegel/agentsweep/main/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>UCT0H8Gok5XfS4DdgPaf8n7IRhQroAfs5WhrNVO37ns=</string>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SUAllowsAutomaticUpdates</key><false/>
 </dict>
 </plist>
