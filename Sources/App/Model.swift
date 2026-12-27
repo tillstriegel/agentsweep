@@ -133,6 +133,7 @@ final class SweepModel {
         let age = Retention(days: days)
         guard age != retention else { return }
         retention = age
+        development.retentionChanged(age)
         defaults?.set(age.days, forKey: "days")
         updateTotals()
         if let current = review, let inventory {

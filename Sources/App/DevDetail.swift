@@ -35,6 +35,8 @@ struct DevDetail: View {
                             ProgressView().controlSize(.small)
                             Text("Verifying rebuild inputs…").fontWeight(.medium)
                         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
+                    } else if dev.message == ReviewBlock.separate.message {
+                        notice("Review separately", symbol: "exclamationmark.triangle", text: ReviewBlock.separate.message)
                     } else if let message = dev.message {
                         notice("Protected", symbol: "lock.fill", text: message)
                     }
@@ -42,7 +44,7 @@ struct DevDetail: View {
                         VStack(alignment: .leading, spacing: 8) {
                             SectionLabel("What AgentSweep checks")
                             Text(item.requirements).hint()
-                            if item.needsCopy || item.kind == .swift {
+                            if item.canCompare {
                                 Text(item.referenceHelp).hint()
                             }
                             if item.kind.isManagerStore {
@@ -56,7 +58,9 @@ struct DevDetail: View {
             if block == nil {
                 Hairline()
                 VStack(spacing: 12) {
-                    if dev.plan != nil {
+                    if let plan = dev.plan, dev.batch.contains(plan) {
+                        DevSelectionAction(dev: dev, plan: plan)
+                    } else if dev.plan != nil {
                         PrimaryAction(title: "Review verified items") { dev.showConfirmation() }
                     } else if dev.checking {
                         Button("Stop verification") { dev.stop() }.frame(height: 32)
@@ -66,12 +70,12 @@ struct DevDetail: View {
                             dev.compare(item, retention: model.retention, pick: true)
                         }
                     } else {
-                        if item.needsCopy || item.kind == .swift {
+                        if item.canCompare {
                             Button { dev.compare(item, retention: model.retention, pick: true) } label: {
                                 Label("Choose a separate rebuild…", systemImage: "folder")
                             }.buttonStyle(.plain).foregroundStyle(Theme.teal)
                         }
-                        PrimaryAction(title: item.needsCopy ? "Check for a local match" : "Verify rebuild inputs",
+                        PrimaryAction(title: "Check for cleanup",
                                       symbol: "checkmark.shield") {
                             dev.compare(item, retention: model.retention)
                         }
@@ -105,7 +109,7 @@ struct DevDetail: View {
                     .buttonStyle(.plain).foregroundStyle(Theme.teal)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(15).card()
-        if case .folder = plan.proof {
+        if case .folder = plan.proof, plan.reference != nil {
             Text("Keep the matching copy until you have rebuilt and checked the project. Local tool versions and registry access can change.").hint()
         }
         Text("AgentSweep checks the selection again after you confirm.").hint()
@@ -115,9 +119,10 @@ struct DevDetail: View {
 private extension DevArtifact {
     var requirements: String {
         switch kind {
-        case .node: "Dependencies must have a matching package manifest and lockfile. Local installs and unverified changes stay protected."
-        case .environment: "A Python environment needs pinned requirements or a project lockfile, a Python executable, and matching installed packages."
-        case .dist, .next: "A build command, source files and matching locked dependencies must be available. Hand-edited output stays protected."
+        case .node: "AgentSweep can check installed files against the locked archives in your local npm cache. It also checks for older webpack packs. It never runs install scripts."
+        case .environment: "Python can reproduce older bytecode from installed source files without removing the environment. Moving the entire environment requires a matching build and pinned dependencies."
+        case .next: "Older webpack packs can be rebuilt from the project. Fetch responses and other application data stay in place."
+        case .dist: "A build command, source files and matching locked dependencies must be available. Hand-edited output stays protected."
         case .target: "Cargo.toml, Cargo.lock, source files and the generated build folder must match a separate Rust build."
         case .gradleBuild: "A Gradle build file, dependency lock, sources and matching compiled output must be present."
         case .swift: "Only older compiler modules with installed SDK inputs qualify individually. A complete Swift build requires a matching package and separate build."
@@ -133,6 +138,9 @@ private extension DevArtifact {
     }
 
     var referenceHelp: String {
+        if hasGeneratedFiles {
+            return "To check the whole folder instead, you can choose the same output from a separate build."
+        }
         if DevRoots.stores[path] != nil {
             return "Check other detected caches or select the same cache folder from an independent local install."
         }
@@ -140,21 +148,54 @@ private extension DevArtifact {
     }
 }
 
-private extension DevPlan {
+extension DevPlan {
+    var summary: String {
+        switch proof {
+        case .files:
+            let count = fileCount(space.count)
+            switch item.kind {
+            case .environment: return "Bytecode only · " + count
+            case .next, .node: return "webpack cache · " + count
+            default: return count
+            }
+        case .folder: return "Whole folder · " + fileCount(space.count)
+        case .manager, .docker: return "Review separately"
+        }
+    }
+
     var explanation: String {
         switch proof {
         case .files:
             switch item.kind {
-            case .bytecode: "Python reproduced the cached code in memory from the original source files. It can regenerate the cache on import."
+            case .bytecode, .environment: "Python reproduced this bytecode in memory. The source files and environment stay in place. Python recreates the files on import."
+            case .node, .next: "The next build can regenerate these webpack cache files. The app keeps dependencies, build output and fetch responses."
             case .swift, .xcode: "The compiler can regenerate these module caches from installed Apple SDK files. Other build files stay in place."
             default: "These package files match a second local cache byte for byte. Keep the matching cache available for future installs."
             }
         case .folder(let copy):
-            "The build inputs and complete output match. Rebuild with \(copy.instruction)."
+            if copy.reference == nil {
+                "The installed files match the locked npm archives on this Mac. Keep the npm cache and lockfile. Run npm ci in the project to reinstall."
+            } else {
+                "The build inputs and complete output match. Rebuild with \(copy.instruction)."
+            }
         case .manager:
             "The stores match. \(item.kind == .uv ? "uv" : "pnpm") decides which entries are unused. The total store size is not a space estimate."
         case .docker:
             "The local image matches the pinned base digest. Docker returned one unused record for the exact ID and age filter."
+        }
+    }
+}
+
+private struct DevSelectionAction: View {
+    let dev: DevModel
+    let plan: DevPlan
+
+    var body: some View {
+        let included = dev.selected.contains(plan.item.id)
+        PrimaryAction(title: included ? "Remove from selection" : "Add to selection", detail: sizeText(plan.space.bytes)) {
+            if included { dev.selected.remove(plan.item.id) }
+            else { dev.selected.insert(plan.item.id) }
+            dev.leaveItem(plan.item)
         }
     }
 }
@@ -171,6 +212,10 @@ struct DevContents: View {
             if case .files(let files) = plan.proof {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
+                        Text(plan.item.displayPath).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                        Text(plan.explanation).hint()
+                        if let path = plan.reference { Text("Keep ~/" + path).hint() }
+                        Hairline()
                         ForEach(files, id: \.path) { file in
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(String(file.path.dropFirst(plan.item.path.count + 1)))
@@ -182,6 +227,12 @@ struct DevContents: View {
                         }
                     }.padding(17)
                 }
+            }
+            Hairline()
+            if dev.batch.contains(plan) {
+                DevSelectionAction(dev: dev, plan: plan).padding(17)
+            } else {
+                PrimaryAction(title: "Back to details") { dev.leaveContents(plan.item) }.padding(17)
             }
         }
     }
@@ -264,6 +315,9 @@ struct DevReceipt: View {
         return "\(sizeText(outcome.moved.bytes)) moved to Trash"
     }
     private var message: String {
+        if outcome.block == .cancelled && outcome.moved.count > 0 {
+            return "\(fileCount(outcome.moved.count)) (\(sizeText(outcome.moved.bytes))) already moved to Trash. You can restore them there."
+        }
         if let block = outcome.block { return block.message }
         if outcome.toolUnconfirmed { return "The tool did not confirm the result. Some data may have changed. Scan again before you retry." }
         if outcome.toolFinished { return "Scan again to measure the remaining data." }

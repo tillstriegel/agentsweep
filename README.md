@@ -19,7 +19,7 @@
 <p align="center">
   <img src="docs/screenshots/light-overview.png" width="356" alt="Agents tab with disk usage by tool, older caches and locked chat history">
   &nbsp;
-  <img src="docs/screenshots/dark-development.png" width="356" alt="Development tab with Python environments, Xcode builds, Node dependencies and the pnpm store">
+  <img src="docs/screenshots/dark-development-home.png" width="356" alt="Development tab with measured storage by type and the Review cleanup button">
 </p>
 
 <p align="center"><em>Agents and Development in the macOS menu bar. All screenshots use sample data.</em></p>
@@ -41,13 +41,14 @@ The totals include protected files. Some locations appear in both tabs. Open **D
 **Scans never start a cleanup.** AgentSweep selects recognized agent caches older than seven days by default. Inspect individual files or change the age before you confirm.
 
 - **Logs and chats stay locked.** Each review requires a fresh opt-in, an explicit selection and a separate confirmation. The minimum age is 30 days.
-- **Development cleanup starts empty.** To remove an entire dependency or build folder, you need a matching copy from a separate build. A lockfile alone is insufficient. For Python bytecode, AgentSweep compiles the source in memory and compares the result without running the project.
+- **Select Review cleanup in Development** to check all types together. Select verified items as results arrive. Open **Kept on disk** to see why other files stay in place. The selection starts empty.
+- **A second build is optional for some files.** AgentSweep checks Python bytecode against source, Swift module caches against installed SDK files and webpack caches against project inputs. It can verify a complete npm install against local package archives. Other whole folders still need a matching copy.
 - **Review before moving files to Trash.** AgentSweep checks the selection again before moving it and never empties Trash. Pruning with Docker, uv or pnpm bypasses Trash and requires separate approval.
 
 <p align="center">
   <img src="docs/screenshots/light-review.png" width="356" alt="Cleanup review with recognized caches selected and Include logs and chats switched off">
   &nbsp;
-  <img src="docs/screenshots/dark-verified.png" width="356" alt="Node dependencies verified against a separate build, showing the matching folder and how to rebuild">
+  <img src="docs/screenshots/dark-development-review.png" width="356" alt="Development cleanup with bytecode, Swift modules and webpack cache selected, and a whole dependency folder left unchecked">
 </p>
 
 [See the verification rules for each file type](docs/guide.md#what-qualifies) · [View activity and batch review screenshots](docs/guide.md)
@@ -66,7 +67,7 @@ AgentSweep runs locally. The agent scan reads file names and metadata. It does n
 
 ## Build from source
 
-Use Swift 6 and the macOS SDK from Xcode or Apple's Command Line Tools. The app has no third-party package dependencies.
+Use Swift 6 and the macOS SDK from Xcode or Apple's Command Line Tools. The release build verifies and bundles the pinned Sparkle updater.
 
 ```sh
 git clone https://github.com/tillstriegel/agentsweep.git

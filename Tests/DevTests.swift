@@ -49,6 +49,8 @@ struct DevTests {
         try changed()
         try git()
         try caches()
+        try localInstall()
+        try generatedPacks()
         try docker()
         print("PASS  Development checks. No system cleanup adapters were linked.")
     }
@@ -157,6 +159,22 @@ struct DevTests {
         }
         let item = projects.first { $0.kind == .node }!
         let plan = try verifier.findMatch(item, in: scan.items)
+        let pair = scan.items.filter { $0.kind == .node }
+        let batch = verifier.review(pair, in: scan.items)
+        check(batch.checked == 2 && batch.plans.count == 1 && batch.kept.first?.reason == ReviewBlock.recovery.message,
+              "Keep one recovery folder from a matching pair")
+        let otherSide = try verifier.findMatch(pair.first { $0 != item }!, in: scan.items)
+        check(!DevBatchReview.canConfirm([plan, otherSide], retention: Retention(), roots: []),
+              "Never authorize both sides of a match")
+        let conflict = DevCleanup.execute([plan, otherSide], acknowledged: true, verifier: verifier,
+                                          trash: { _ in fatalError() }, native: { _ in fatalError() })
+        check(conflict.block == .notVerified, "Reject dependent selections at execution")
+        try node(f, "Projects/third")
+        let triple = try f.inventory().items.filter { $0.kind == .node }
+        let copies = verifier.review(triple, in: triple)
+        check(copies.plans.count == 2 && copies.kept.count == 1 &&
+              copies.plans.allSatisfy { $0.reference == copies.kept[0].item.path },
+              "Use one recovery copy for multiple matching installs")
         var busy = verifier
         busy.inactive = { _ in throw ReviewBlock.inUse }
         blocked(.inUse) { _ = try busy.verify(item, reference: plan.reference) }
@@ -224,8 +242,11 @@ struct DevTests {
         let disk = try f.disk()
         try GitGuard.check(root + "/node_modules", disk: disk)
         blocked(.tracked) { try GitGuard.check(root + "/dist", disk: disk) }
+        let paths = [root + "/node_modules", root + "/dist"]
+        check(try GitGuard.permitted(paths, disk: disk) == [paths[0]], "Batch Git checks require ignored paths")
         try f.put(root + "/.git/index", "malformed")
         blocked(.tracked) { try GitGuard.check(root + "/node_modules", disk: disk) }
+        check(try GitGuard.permitted(paths, disk: disk).isEmpty, "A damaged index fails closed in a batch")
         print("PASS  Git ignores, non-ignored output and a damaged index")
     }
 
@@ -317,6 +338,133 @@ struct DevTests {
         }
         print("PASS  Bytecode sources, SDK modules, archive matches and restricted native managers")
     }
+    private static func localInstall() throws {
+        // A small synthetic npm tarball. Its only files are the manifest and index.js below.
+        let archive = Data(base64Encoded: "H4sIAAAAAAAC/+3T3wqCMBTH8T2K7Dp0pigIPYzVCvszRWcI0ru3sgi86aYE6fu52NnOLs7F9qvyzTHf66Aaqn9oSiO+TDlJHD+qM65KpdF7f++HYbJMhKfEBNrG5rUbL/5TL01+1jKTJ72zciEvum6K0rhG6Ctfuc66cKd+uM9kYba6c79EXq8C8/fMffB611/M+Jj/SI3yr9KU/E9Cd1VZW29TmsZ6Vrtl5dm61SQDAAAAAAAAAAAAAABgHm7cwi5BACgAAA==")!
+        let hash = Data(SHA512.hash(data: archive))
+        let id = hash.map { String(format: "%02x", $0) }.joined()
+        let cache = ".npm/_cacache/content-v2/sha512/\(id.prefix(2))/\(id.dropFirst(2).prefix(2))/\(id.dropFirst(4))"
+        let root = "Development/web"
+        let modules = root + "/node_modules"
+        let lockfile = lock.replacingOccurrences(of: Data(repeating: 97, count: 64).base64EncodedString(),
+                                                  with: hash.base64EncodedString())
+        func install(_ f: Fixture, script: String = "export const test = true", extra: String = "",
+                     link: String = "../left/index.js") throws {
+            try f.put(root + "/package.json", package)
+            try f.put(root + "/package-lock.json", lockfile)
+            let hidden = lockfile.replacingOccurrences(of: #""":{"dependencies":{"left":"1.0.0"}},"#, with: "")
+            try f.put(modules + "/.package-lock.json", hidden)
+            try f.put(modules + "/left/package.json", #"{"name":"left","version":"1.0.0","bin":{"left":"index.js"}}"#)
+            try f.put(modules + "/left/index.js", script)
+            try f.link(modules + "/.bin/left", link)
+            if !extra.isEmpty { try f.put(modules + "/" + extra) }
+        }
+        let f = Fixture()
+        try install(f)
+        let item = try f.inventory().items.first!
+        let verifier = try f.verifier()
+        blocked(.noArchive) { _ = try verifier.findMatch(item, in: [item]) }
+        try f.put(cache, archive)
+        let plan = try verifier.findMatch(item, in: [item])
+        guard case .folder(let copy) = plan.proof, plan.reference == nil, copy.packageInputs.count == 3 else {
+            fatalError("Expected complete evidence for a single local npm installation")
+        }
+        var calls: [String] = []
+        let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
+                                        trash: { calls.append($0) }, native: { _ in fatalError() })
+        check(calls == [modules] && result.moved == item.space, "Only the verified install is eligible")
+        var busy = verifier
+        busy.inactive = { _ in throw ReviewBlock.inUse }
+        blocked(.inUse) { _ = try busy.verify(item) }
+        let inventory = try f.inventory()
+        let cacheItem = inventory.items.first { $0.kind == .npm }!
+        try f.put("Mirrors/" + cache, archive)
+        let archivePlan = try verifier.verify(cacheItem, reference: "Mirrors/" + cacheItem.path)
+        check(!DevBatchReview.canConfirm([plan, archivePlan], retention: Retention(), roots: []),
+              "Keep the archives needed for recovery")
+        try f.put(modules + "/left/notes.txt", "local edits")
+        let changed = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
+                                         trash: { _ in fatalError() }, native: { _ in fatalError() })
+        check(changed.block != nil && changed.moved.count == 0, "A late modification blocks the whole installation")
+        let changedArchive = Fixture()
+        try install(changedArchive)
+        try changedArchive.put(cache, archive)
+        let original = try changedArchive.inventory().items.first { $0.kind == .node }!
+        let checkArchive = try changedArchive.verifier()
+        let approved = try checkArchive.verify(original)
+        try FileManager.default.linkItem(atPath: changedArchive.home + "/" + cache,
+                                         toPath: changedArchive.home + "/shared-archive")
+        let unavailable = DevCleanup.execute(approved, acknowledged: true, verifier: checkArchive,
+                                             trash: { _ in fatalError() }, native: { _ in fatalError() })
+        check(unavailable.block != nil && unavailable.moved.count == 0, "Revalidate the cache at execution")
+        for variant in ["edited", "extra", "extra directory", "link", "bad archive"] {
+            let bad = Fixture()
+            try install(bad, script: variant == "edited" ? "export const test = edit" : "export const test = true",
+                        extra: variant == "extra" ? "left/secrets.txt" : "",
+                        link: variant == "link" ? "../left/package.json" : "../left/index.js")
+            try bad.put(cache, variant == "bad archive" ? Data("invalid".utf8) : archive)
+            if variant == "extra directory" {
+                try FileManager.default.createDirectory(atPath: bad.home + "/" + modules + "/unknown",
+                                                        withIntermediateDirectories: false)
+            }
+            let folder = try bad.inventory().items.first { $0.kind == .node }!
+            blocked { _ = try bad.verifier().verify(folder) }
+        }
+        blocked { _ = try Gzip.decode(archive.dropLast(10), limit: 32768) }
+        blocked { _ = try Gzip.decode(archive, limit: 1024) }
+        print("PASS  Single npm install, exact cached archives, edited files, extra data, symlinks and recovery inputs")
+    }
+
+    private static func generatedPacks() throws {
+        let f = Fixture()
+        let root = "Projects/site"
+        try node(f, root)
+        try f.put(root + "/src/index.js")
+        let pack = Data([0x77, 0x70, 0x63, 1, 1, 0, 0, 0, 4, 0, 0, 0]) + Data("test".utf8)
+        let compressed = Data(base64Encoded: "H4sIAAAAAAAC/ysvSGZkZGBgYAHiktTiEgBnSoYDEAAAAA==")!
+        let next = root + "/.next/cache"
+        let webpack = next + "/webpack/client-production"
+        try f.put(webpack + "/0.pack", pack)
+        try f.put(webpack + "/index.pack.gz", compressed)
+        try f.put(webpack + "/1.pack", "handwritten")
+        try f.put(webpack + "/2.pack", pack + Data("unexpected payload".utf8))
+        try f.put(webpack + "/3.pack.gz", compressed.dropLast(5))
+        try f.put(webpack + "/notes.pack", pack)
+        try f.put(next + "/fetch-cache/0.pack", pack)
+        try f.put(next + "/webpack/chats/0.pack", pack)
+        try f.put(root + "/node_modules/.cache/webpack/default-development/0.pack", pack)
+        try f.put(root + "/dist/data.txt")
+        try f.put(".cache/uv/CACHEDIR.TAG")
+        let inventory = try f.inventory()
+        let verifier = try f.verifier()
+        var updates: [Int] = []
+        let review = verifier.review(inventory.items, in: inventory.items) { snapshot, _ in
+            updates.append(snapshot.plans.count)
+        }
+        check(review.checked == 4 && review.plans.count == 2 && review.space.count == 3, "Only three generated packs")
+        check(updates.contains(1), "Expose verified results during review")
+        check(Set(review.kept.map(\.item.kind)) == [.dist, .uv], "Do not bundle unknown outputs or native cleanup")
+        check(DevBatchReview.canConfirm(review.plans, retention: Retention(), roots: []), "Accept mixed checks")
+        check(!DevBatchReview.canConfirm(review.plans, retention: Retention(days: 14), roots: []), "Recheck the age limit")
+        check(!DevBatchReview.canConfirm(review.plans, retention: Retention(), roots: ["Extras"]), "Recheck scan folders")
+        check(!DevBatchReview.canConfirm(review.plans + review.plans, retention: Retention(), roots: []), "No duplicates")
+        let plan = review.plans.first { $0.item.kind == .next }!
+        var calls: [String] = []
+        let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
+                                        trash: { calls.append($0) }, native: { _ in fatalError() })
+        check(result.moved == plan.space && calls == [webpack + "/0.pack", webpack + "/index.pack.gz"],
+              "Keep fetch data, invalid packs and unknown files")
+        let denied = DevCleanup.execute(review.plans, acknowledged: false, verifier: verifier,
+                                        trash: { _ in fatalError() }, native: { _ in fatalError() })
+        check(denied.block == .notVerified, "No batch actions without explicit acknowledgment")
+        let all = DevCleanup.execute(review.plans, acknowledged: true, verifier: verifier,
+                                     trash: { _ in }, native: { _ in fatalError() })
+        check(all.moved == review.space && all.errors == 0, "Combine verified actions across multiple types")
+        let recent = DevVerifier(disk: try f.disk(), retention: Retention(), now: Date())
+        check(recent.review(inventory.items, in: inventory.items).plans.isEmpty, "Do not offer recent packs")
+        print("PASS  Mixed review, visible results, exact selections, kept locations and isolated webpack packs")
+    }
+
     private static func docker() throws {
         let f = Fixture()
         try f.put("fixture")
@@ -346,6 +494,7 @@ struct DevTests {
         var verifier = try f.verifier()
         verifier.docker = { args in check(args == filters, "Preview exact filter"); return [record] }
         let plan = try verifier.verify(record.artifact)
+        check(!DevBatchReview.canConfirm([plan], retention: retention, roots: []), "No irreversible batch operation")
         var calls = 0
         let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
                                         trash: { _ in fatalError() }, native: { _ in calls += 1 })

@@ -29,13 +29,6 @@ enum DevKind: String, CaseIterable, Sendable {
     }
 
     var isManagerStore: Bool { self == .uv || self == .pnpm }
-    var batchFiles: Bool { self == .bytecode || self == .swift }
-    var compareProjects: Bool {
-        switch self {
-        case .node, .environment, .dist, .next, .target, .gradleBuild, .playwright: true
-        default: false
-        }
-    }
     var isGlobal: Bool {
         switch self {
         case .xcode, .gradle, .cargo, .npm, .pip, .uv, .pnpm, .playwright: true
@@ -144,6 +137,7 @@ struct DevArtifact: Identifiable, Equatable, Sendable {
     let inode: ino_t
     let blocked: String?
     var docker: DockerRecord? = nil
+    var oldestFile: Date? = nil
     var id: String { path }
 
     var fileReview: Bool {
@@ -155,18 +149,25 @@ struct DevArtifact: Identifiable, Equatable, Sendable {
         }
     }
 
-    var needsCopy: Bool {
+    // These checks can find individual generated files even in a recently used folder.
+    var hasGeneratedFiles: Bool {
         switch kind {
-        case .bytecode, .xcode, .docker, .swift: false
-        default: true
+        case .bytecode, .xcode, .swift, .environment, .next, .node: true
+        default: false
         }
     }
 
+    var needsCopy: Bool { !hasGeneratedFiles && kind != .docker }
+    var canCompare: Bool { needsCopy || [.swift, .node, .next, .environment].contains(kind) }
+
     func protection(at date: Date, retention: Retention) -> String? {
         if let blocked { return blocked }
-        if fileReview { return nil }
+        if let oldestFile, !retention.permits(.cache, modified: oldestFile, at: date) {
+            return ReviewBlock.recent.message
+        }
+        if fileReview || hasGeneratedFiles { return nil }
         if !retention.permits(.cache, modified: latest, at: date) {
-            return "This folder has changed within the age limit."
+            return ReviewBlock.recent.message
         }
         return nil
     }
@@ -199,7 +200,7 @@ struct DevGroup: Identifiable, Sendable {
 
 enum ReviewBlock: Error, Equatable, Sendable {
     case unavailable, changed, unsafe, recent, tracked, noInputs, noMatch, sameTree
-    case unsupported, notLocal, notVerified, inUse, cancelled
+    case unsupported, notLocal, notVerified, inUse, cancelled, noCache, noArchive, separate, recovery
 
     var message: String {
         switch self {
@@ -213,7 +214,11 @@ enum ReviewBlock: Error, Equatable, Sendable {
         case .sameTree: "Choose an independent rebuild in another folder on this Mac."
         case .unsupported: "The required local tool or cache format is unavailable."
         case .notLocal: "Choose a local folder inside your home folder without symbolic links."
-        case .notVerified: "No independent rebuild has been verified."
+        case .notVerified: "This location needs a matching copy. Open it to choose one."
+        case .noCache: "No older generated files passed the checks."
+        case .noArchive: "The local npm cache is missing a locked package. Keep this install or compare a separate build."
+        case .separate: "Pruning bypasses Trash. Review this location separately."
+        case .recovery: "This location is needed to restore another selection."
         case .inUse: "Files are open, or the tool could not confirm that the folder is idle."
         case .cancelled: "Check stopped. No files moved."
         }

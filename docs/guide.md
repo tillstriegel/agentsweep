@@ -1,6 +1,6 @@
 # AgentSweep guide
 
-[Download for Apple silicon](https://github.com/tillstriegel/agentsweep/releases/download/v1.1/AgentSweep-macOS.zip) · [Build from source](../README.md#build-from-source) · [Development checks](#what-qualifies)
+[Download for Apple silicon](https://github.com/tillstriegel/agentsweep/releases/latest/download/AgentSweep-macOS.zip) · [Build from source](../README.md#build-from-source) · [Development checks](#what-qualifies)
 
 Open AgentSweep on macOS 14 or later. It checks known agent folders at launch and then every hour by default. Development scans start separately. No scan starts a cleanup.
 
@@ -14,7 +14,7 @@ Click the broom icon to open the panel. If the menu bar has no room for the icon
 <p align="center">
   <img src="screenshots/light-activity.png" width="356" alt="Storage activity showing a 30-day view and change by source">
   &nbsp;
-  <img src="screenshots/dark-batch.png" width="356" alt="Two of four verified Python bytecode folders selected for review">
+  <img src="screenshots/dark-development-review.png" width="356" alt="A review with bytecode, Swift modules and webpack cache selected, and seven other locations kept on disk">
 </p>
 
 _Sample data. The activity chart tracks agent storage. The file selection shows a separate development review._
@@ -34,19 +34,22 @@ Closing a review or changing its age locks history again. Changing the age does 
 ## Review development storage
 
 1. Open **Development**. The first scan checks [common project and tool folders](../Sources/Development/Development.swift) in your home folder. You can close the panel during measurement. Select **Scan folders** to add a local project directory or enable **Repeat with agent scans**. Removing a location from the list only changes the scan settings.
-2. Select a type and search by project or path. The sizes include protected files. Some agent locations also appear here, so the two tabs can overlap. **Ready to check** hides locations that already failed a basic check.
-3. Close the tools that use the selected output. Open the location and run its verification. You can reveal the location in Finder. A lock explains why an item stays protected.
-4. For installed dependencies and build output, select **Find matching rebuilds** for a list or **Check for a local match** for one location. AgentSweep checks up to 12 other locations per item. You can also choose the corresponding output directory from a separate clean build of the same project. For example, choose the second project's `node_modules` folder. Keep the matching copy until you have checked the rebuilt project.
-5. For Python bytecode and Swift compiler modules, **Verify matching folders** checks the current list. You can stop early, inspect the verified file names and select folders. The selection starts empty. Only verified files inside the selected folders are included.
-6. Review the recovery inputs and exact target. Acknowledge the selection and confirm. AgentSweep repeats the checks. Changed, missing or unverifiable data stays in place.
+2. Select **Review cleanup** at the bottom to check all types. If the scan is still running, choose **Review cleanup after scan**. To limit the review, open one type and filter by project or path. The dashboard measures all files, including protected files. Some locations appear in both tabs.
+3. Select verified locations as results appear. **Select all** includes only the results already verified. Opening details or choosing **Continue** stops the remaining checks. Closing the panel clears the selection. A read-only check can finish in the background.
+4. Open a row to inspect the exact files or whole folder and its recovery instructions. Choose **Add to selection** to include it. For example, **Bytecode only** leaves the virtual environment and its source files in place.
+5. Open **Kept on disk** for the reasons other locations did not qualify. If no items qualify, the reasons appear automatically. You can change the minimum age and choose **Check again**, or choose **Review all types** from an empty category.
+6. Close the affected tools. Choose **Continue**, check the paths and amount, acknowledge the selection and select **Move to Trash**. AgentSweep repeats the checks and skips changed items. **Stop cleanup** leaves anything already moved in Trash.
+
+Some folders still require a matching local copy. AgentSweep checks up to 12 possible matches per location. You can also open a location and select **Choose a separate rebuild…**. Choose the corresponding output directory from an independent clean build, such as a second project's `node_modules`. Keep that copy until you have checked your rebuilt project.
 
 ### What qualifies
 
 | Type | Required evidence |
 | --- | --- |
-| Node dependencies | A package manifest, a supported npm, pnpm or Yarn lockfile, and a matching installation tree |
-| Python environments | A recognized virtual environment with an executable interpreter, pinned requirements or a supported lockfile, and matching installed files. The check accounts for the install path in known launchers and activation scripts. |
-| Next.js, dist, Rust, Swift and Gradle builds | A recognized build recipe, matching relevant source files and manifests, and an independent matching output tree. Swift compiler caches can also qualify individually. |
+| Node dependencies | For a supported npm install, the project and installed lockfiles must agree. Each package needs a local archive with the expected SHA-512 digest. The installed files and executable links must match. Keep the npm cache and lockfile for reinstallation. Other npm, pnpm or Yarn installations require a separate matching tree and a supported lockfile. |
+| Python environments | Reproducible bytecode in `site-packages` can qualify on its own. Moving the whole environment requires an executable interpreter, pinned requirements or a supported lockfile, and matching installed files from a separate build. |
+| webpack caches | Older packs in known Next.js and Node cache locations with a recognized format, build command, source files and lockfile. Fetch responses and other application data stay in place. |
+| Next.js, dist, Rust, Swift and Gradle builds | Whole build folders require a recognized build recipe, matching source files and manifests, and an independent matching output tree. |
 | Python bytecode | Timestamp-based CPython 3.9 through 3.14 files with matching source metadata. An installed interpreter must reproduce the bytecode in memory. The isolated compiler cannot write files or use the network. It never runs project code or loads the cached code. See [Python bytecode formats](https://peps.python.org/pep-0552/). |
 | Xcode DerivedData and Swift module caches | Older compiler files in known module cache paths with a recognized format and corresponding installed Apple SDK input. Archives, source checkouts and other DerivedData stay protected. |
 | npm, pip, Cargo and Gradle caches | Supported download or build entries with matching content in another local cache. npm content must also match its SHA-512 key. Cargo checkouts and indexes stay protected. |
@@ -83,23 +86,25 @@ Immediately before each agent file move, the app checks the built-in rule, age, 
 
 ## Build and test
 
-Use a Mac with Swift 6 and the macOS SDK. The project was built with Swift 6.3.2 and Apple's Command Line Tools. No third-party packages are needed.
+Use a Mac with Swift 6 and the macOS SDK. The release build downloads and verifies Sparkle if the pinned archive is not available locally.
 
 ```sh
 ./build.sh test
 ./build.sh scan --verify
 ./build.sh dev-scan --verify
+./build.sh dev-scan --review
 ./build.sh compiler-test
 ./build.sh preview
 ./build.sh screenshots
 ./build.sh menu-test
-./build.sh release dist/v1.1
+./build.sh release
 ```
 
 - `test` uses synthetic data and fresh, small file fixtures under `.build/TestHomes`. It leaves the fixtures in place.
 - `scan --verify` reports local aggregate sizes and rechecks eligible cache metadata. It prints no file names. Omit `--verify` to skip the second pass.
 - `dev-scan` measures project folders and tool caches without querying Docker. Add `--verify` to check up to ten locations per supported compiler cache type and query the local uv and pnpm store paths with writes and network access disabled. It reports aggregate results only.
-- `compiler-test` checks a valid and a damaged Python cache file with Apple's Python 3.9 if available. It uses a fresh, isolated fixture and requires permission to run the macOS compiler sandbox.
+- `dev-scan --review` checks all discovered locations without moving files, pruning stores or starting Docker. It reports timings, verified amounts and reasons for exclusions without printing project paths.
+- `compiler-test` checks valid and damaged Python cache files, a virtual environment and a changed source with Apple's Python 3.9 if available. It uses fresh fixtures and requires permission to run the macOS compiler sandbox.
 - `preview` renders light and dark screenshots with synthetic data in `.build/Previews`.
 - `screenshots` renders the six documentation panels in `.build/Screenshots`. Pass a folder as the second argument to choose a different destination.
 - `menu-test` briefly opens the status item and panels, tests the history and development gates, and simulates individual and batch confirmation. It requires a graphical session.

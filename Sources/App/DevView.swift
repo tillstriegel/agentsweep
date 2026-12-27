@@ -21,10 +21,16 @@ struct DevView: View {
             if let plan = dev.plan { DevConfirmation(model: model, plan: plan) }
         case .executing:
             VStack(spacing: 10) {
-                ProgressView()
+                if dev.canStopCleanup {
+                    ProgressView(value: Double(dev.completed), total: Double(max(1, dev.actionCount)))
+                        .padding(.horizontal, 28).tint(Theme.teal)
+                } else { ProgressView() }
                 Text(dev.completed == 0 ? "Checking the selection again…" : "\(fileCount(dev.completed)) processed")
                     .fontWeight(.medium)
                 Text("Keep the affected tools closed.").hint()
+                if dev.canStopCleanup {
+                    Button("Stop cleanup") { dev.stopCleanup() }
+                }
             }.frame(maxHeight: .infinity)
         case .result(let outcome): DevReceipt(model: model, outcome: outcome)
         }
@@ -39,26 +45,29 @@ struct DevView: View {
                     Text("Measuring development storage").font(.system(size: 15, weight: .semibold))
                     Text(status).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                     Text("\(dev.count.formatted()) locations found").monospacedDigit().foregroundStyle(Theme.teal)
-                    Text("You can close the panel while the scan runs.").hint()
-                    Button("Stop scan") { dev.stop() }.padding(.top, 6)
+                    Text(dev.queuedReview == nil ? "You can close the panel while the scan runs." :
+                        "Cleanup review will start after the scan. Nothing will move until you confirm.")
+                        .hint().multilineTextAlignment(.center)
                 }
                 .padding(22).frame(maxHeight: .infinity)
             } else if let inventory = dev.inventory {
-                summary(inventory)
-                Hairline()
-                HStack {
-                    SectionLabel("\(dev.groups.count) types")
-                    Spacer()
-                    if inventory.incomplete > 0 {
-                        Text("\(inventory.incomplete) incomplete").foregroundStyle(.orange)
-                    }
-                    Text("Scanned \(inventory.date.formatted(date: .omitted, time: .shortened))")
-                        .foregroundStyle(.secondary)
-                }.font(.system(size: 11)).padding(.horizontal, 20).padding(.vertical, 11)
                 if dev.groups.isEmpty {
                     Placeholder(symbol: "folder", title: "No build folders found", message: "Add a project folder to expand the scan.")
                 } else {
                     ScrollView {
+                        VStack(spacing: 0) {
+                            summary(inventory)
+                            Hairline()
+                            HStack {
+                                SectionLabel("\(dev.groups.count) types")
+                                Spacer()
+                                if inventory.incomplete > 0 {
+                                    Text("\(inventory.incomplete) incomplete").foregroundStyle(.orange)
+                                }
+                                Text("Scanned \(inventory.date.formatted(date: .omitted, time: .shortened))")
+                                    .foregroundStyle(.secondary)
+                            }.font(.system(size: 11)).padding(.horizontal, 20).padding(.vertical, 11)
+                        }
                         LazyVStack(spacing: 0) {
                             ForEach(dev.groups) { group in
                                 DevRow(symbol: group.kind.icon, title: group.kind.rawValue,
@@ -76,21 +85,31 @@ struct DevView: View {
             } else {
                 Placeholder(symbol: "hammer", title: "Development storage",
                             message: "Find build output, installed dependencies, tool caches and Docker build records.")
-                PrimaryAction(title: "Scan development folders", symbol: "magnifyingglass") { dev.scan() }
-                    .padding(17)
             }
             Hairline()
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
                     Button { dev.page = .folders } label: { Label("Scan folders", systemImage: "folder") }
                         .buttonStyle(.plain).foregroundStyle(Theme.teal)
+                        .disabled(dev.scanStatus != nil)
                     Spacer()
                     AgeMenu(model: model)
                 }
                 if let message = dev.message { Text(message).hint() }
-                else { Text("Some locations also appear under Agents. Select a type to check what you can rebuild.").hint() }
+                if dev.scanStatus != nil {
+                    PrimaryAction(title: dev.queuedReview == nil ? "Review cleanup after scan" : "Cancel queued review") {
+                        dev.toggleQueuedReview(retention: model.retention)
+                    }
+                } else if dev.inventory == nil {
+                    PrimaryAction(title: "Scan development folders", symbol: "magnifyingglass") { dev.scan() }
+                } else if dev.groups.isEmpty {
+                    PrimaryAction(title: "Add project folder", symbol: "folder.badge.plus") { dev.updateRoots() }
+                } else {
+                    PrimaryAction(title: "Review cleanup") { dev.beginReview(retention: model.retention) }
+                        .help("Check all types for rebuildable files. Nothing moves until you confirm.")
+                }
             }
-            .padding(.horizontal, 19).padding(.vertical, 14)
+            .padding(.horizontal, 17).padding(.top, 12).padding(.bottom, 16)
         }
     }
 
@@ -113,7 +132,7 @@ struct DevView: View {
         return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(sizeText(total)).font(.system(size: 34, weight: .semibold, design: .rounded))
-                Text("Measured across \(inventory.items.count.formatted()) locations")
+                Text("Measured in \(inventory.items.count.formatted()) locations, including protected files")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
             }
             StorageChart(labels: labels, sizes: splits)
@@ -191,16 +210,15 @@ private struct DevList: View {
                 }
             }
             Hairline()
-            if (group.kind.batchFiles || group.kind.compareProjects) && visible.count > 1 {
-                PrimaryAction(title: group.kind.batchFiles ? "Verify matching folders" : "Find matching rebuilds",
-                              symbol: "checkmark.shield") {
-                    dev.verifyVisible(visible, retention: model.retention)
-                }
-                .disabled(!visible.contains { $0.protection(at: now, retention: model.retention) == nil })
-                .padding(16)
+            if visible.isEmpty {
+                PrimaryAction(title: "Clear filters") {
+                    dev.filter = ""
+                    dev.checkableOnly = false
+                }.padding(16)
             } else {
-                Text("A lock means the location is protected. Open a row to see the reason or check its rebuild inputs.")
-                    .hint().padding(16)
+                PrimaryAction(title: "Review cleanup", detail: visible.count < group.items.count ? "\(visible.count) shown" : nil) {
+                    dev.beginReview(retention: model.retention, visible: visible)
+                }.padding(16)
             }
         }
     }
@@ -260,110 +278,258 @@ private struct DevFolders: View {
 
 private struct DevBatch: View {
     let model: SweepModel
-    let kind: DevKind
+    let kind: DevKind?
     let confirming: Bool
+    private var dev: DevModel { model.development }
+    @State private var expanded = Set<DevKind>()
+    @State private var showKept = false
+    @State private var expandedReasons = Set<String>()
 
     var body: some View {
-        @Bindable var dev = model.development
-        let plans = confirming ? dev.selectedPlans : dev.batch
-        let total = dev.selectedPlans.reduce(Space()) { $0 + $1.space }
         VStack(spacing: 0) {
-            PageHeader(confirming ? "Confirm cleanup" : (kind.batchFiles ? "Verified files" : "Matching rebuilds"), back: {
-                dev.acknowledged = false
-                if confirming { dev.page = .batch(kind) }
-                else { dev.openGroup(kind) }
+            PageHeader(confirming ? "Confirm cleanup" : "Review cleanup", back: {
+                if confirming {
+                    dev.acknowledged = false
+                    dev.page = .batch(kind)
+                } else { dev.leaveReview() }
             })
-            if dev.checking {
-                VStack(spacing: 12) {
-                    ProgressView(value: Double(dev.completed), total: Double(dev.batchCount))
-                    Text("Checked \(dev.completed.formatted()) of \(dev.batchCount.formatted()) folders")
-                        .monospacedDigit().fontWeight(.medium)
-                    Text(kind == .bytecode ? "Python compares a fresh compilation in memory with each cached file." :
-                            (kind == .swift ? "Checking cached modules against the installed SDK." :
-                             "Comparing project inputs and output with other local builds."))
-                        .hint().multilineTextAlignment(.center)
-                    Button("Stop and review matches") { dev.stopBatchCheck() }
-                }.padding(24).frame(maxHeight: .infinity)
-            } else if plans.isEmpty && kind.compareProjects {
-                Placeholder(symbol: "lock", title: "No matching builds found",
-                            message: "No independent copy matched in the scan. You can open a folder and choose a separate build to check it.")
-            } else if plans.isEmpty {
-                Placeholder(symbol: "lock", title: "No verified files",
-                            message: "None of the \(dev.completed.formatted()) checked folders contained older files with verified inputs.")
-            } else if kind.compareProjects {
-                Text("Open a folder to review its matching copy. Only one folder can move at a time.")
-                    .hint().padding(17)
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(plans, id: \.item.path) { entry in
-                            DevRow(symbol: "checkmark.shield", title: entry.item.displayName,
-                                   subtitle: entry.item.displayPath, size: entry.space.bytes) { dev.inspect(entry) }
-                            if entry.item.path != plans.last?.item.path { Hairline().padding(.leading, 50) }
+            if confirming { confirmation }
+            else { review }
+        }
+    }
+
+    private var progress: some View {
+        VStack(spacing: 7) {
+            HStack {
+                Text("Checking \(dev.checkedKind?.rawValue ?? "development files")…")
+                    .lineLimit(1)
+                Spacer()
+                Text("\(dev.completed.formatted()) of \(dev.batchCount.formatted())")
+                    .monospacedDigit().foregroundStyle(.secondary)
+                Button("Stop") { dev.stopBatchCheck() }
+                    .buttonStyle(.plain).foregroundStyle(Theme.teal)
+            }.font(.system(size: 12, weight: .medium))
+            ProgressView(value: Double(dev.completed), total: Double(max(1, dev.batchCount)))
+                .tint(Theme.teal)
+        }.padding(.horizontal, 17).padding(.top, 12)
+    }
+
+    private var review: some View {
+        let plans = dev.batch
+        let chosen = dev.selectedPlans
+        let total = chosen.reduce(Space()) { $0 + $1.space }
+        let groups = Dictionary(grouping: plans, by: \.item.kind)
+        let kinds = plans.reduce(into: [DevKind]()) { types, plan in
+            if !types.contains(plan.item.kind) { types.append(plan.item.kind) }
+        }
+        return VStack(spacing: 0) {
+            if dev.checking { progress }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if !dev.checking && dev.completed < dev.batchCount {
+                        Label("Stopped after \(dev.completed.formatted()) of \(dev.batchCount.formatted()) locations.", systemImage: "pause.circle")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    if plans.isEmpty {
+                        if dev.checking {
+                            Text("You can select files as soon as they pass the checks. It’s safe to close the panel while you wait.").hint()
+                        } else {
+                            Label("Nothing ready to move", systemImage: "lock")
+                                .font(.system(size: 18, weight: .semibold))
+                            if !dev.kept.isEmpty {
+                                Text("Open a reason to see which locations stayed on disk. You can change the age limit and check again.").hint()
+                            }
                         }
-                    }.card().padding(.horizontal, 16).padding(.bottom, 12)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 9) {
-                    if confirming {
-                        Text("\(fileCount(total.count)) · \(sizeText(total.bytes))")
-                            .font(.system(size: 21, weight: .semibold))
-                        Text("Only the verified files in these folders will move. The source files and folders stay in place.").hint()
                     } else {
                         HStack {
-                            SectionLabel("\(plans.count.formatted()) of \(dev.completed.formatted()) checked folders")
+                            Text("\(sizeText(dev.verifiedBytes)) verified")
+                                .font(.system(size: 21, weight: .semibold, design: .rounded))
                             Spacer()
                             Button(dev.selected.count == plans.count ? "Clear all" : "Select all") {
                                 dev.selected = dev.selected.count == plans.count ? [] : Set(plans.map(\.item.path))
                             }.buttonStyle(.plain).foregroundStyle(Theme.teal)
                         }
-                        Text("Select folders to include their verified files. Open a row to inspect the file names.").hint()
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(17)
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(plans, id: \.item.path) { entry in
-                            HStack(spacing: 9) {
-                                if !confirming {
-                                    Toggle("Include \(entry.item.displayName)", isOn: Binding(
-                                        get: { dev.selected.contains(entry.item.path) },
-                                        set: { include in
-                                            if include { dev.selected.insert(entry.item.path) }
-                                            else { dev.selected.remove(entry.item.path) }
-                                        }
-                                    )).labelsHidden().toggleStyle(.checkbox)
-                                }
-                                if confirming { row(entry) }
-                                else {
-                                    Button { dev.inspect(entry) } label: { row(entry) }.buttonStyle(.plain)
-                                }
-                            }.padding(12)
-                            if entry.item.path != plans.last?.item.path { Hairline().padding(.leading, 14) }
+                        Text(dev.checking
+                             ? "Select what to move to Trash. Opening details or continuing stops the remaining checks."
+                             : "Select what to move to Trash. Open a row to see which files qualify and how to restore them.").hint()
+                        ForEach(kinds, id: \.self) { type in
+                            if let entries = groups[type] { readyGroup(entries) }
                         }
-                    }.card().padding(.horizontal, 16).padding(.bottom, 12)
-                }
-                Hairline()
-                VStack(spacing: 12) {
-                    if confirming {
-                        Toggle("I’ve stopped affected builds and checked the selected folders.", isOn: $dev.acknowledged)
-                            .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
-                        PrimaryAction(title: "Move to Trash", destructive: true, symbol: "trash") {
-                            dev.confirmBatch(retention: model.retention)
-                        }.disabled(!dev.acknowledged)
-                    } else {
-                        PrimaryAction(title: "Review selection", detail: sizeText(total.bytes)) {
-                            dev.acknowledged = false
-                            dev.page = .batchConfirm(kind)
-                        }.disabled(dev.selected.isEmpty)
+                    }
+                    if !dev.kept.isEmpty && !dev.checking {
+                        if !plans.isEmpty {
+                            Button { showKept.toggle() } label: {
+                                Label("Kept on disk · \(dev.kept.count.formatted()) \(dev.kept.count == 1 ? "location" : "locations")",
+                                      systemImage: showKept ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 12, weight: .medium))
+                            }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.top, 4)
+                        }
+                        if showKept || plans.isEmpty { exclusions }
                     }
                 }.padding(17)
             }
+            Hairline()
+            VStack(spacing: 10) {
+                if !dev.checking && (plans.isEmpty || dev.completed < dev.batchCount) {
+                    HStack {
+                        Button("Check again") { dev.beginReview(retention: model.retention) }
+                            .buttonStyle(.plain).foregroundStyle(Theme.teal)
+                        Spacer()
+                        if plans.isEmpty { AgeMenu(model: model) }
+                    }
+                }
+                if plans.isEmpty {
+                    if kind != nil && !dev.checking {
+                        PrimaryAction(title: "Review all types") {
+                            dev.beginReview(retention: model.retention, allTypes: true)
+                        }
+                    } else {
+                        PrimaryAction(title: kind == nil ? "Back to Development" : "Back to locations") { dev.leaveReview() }
+                    }
+                } else {
+                    HStack {
+                        Text("\(fileCount(total.count)) selected")
+                        Spacer()
+                        Text(sizeText(total.bytes)).fontWeight(.semibold)
+                    }.font(.system(size: 12)).monospacedDigit()
+                    PrimaryAction(title: "Continue", symbol: "chevron.right") { dev.reviewSelection() }
+                        .disabled(chosen.isEmpty)
+                }
+            }.padding(16)
+        }
+    }
+
+    @ViewBuilder private func readyGroup(_ plans: [DevPlan]) -> some View {
+        let kind = plans[0].item.kind
+        let ids = Set(plans.map(\.item.id))
+        let count = dev.selected.intersection(ids).count
+        let total = plans.reduce(Space()) { $0 + $1.space }
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                SelectionBox(count: count, total: plans.count, label: "Include \(kind.rawValue)") { include in
+                    if include { dev.selected.formUnion(ids) }
+                    else { dev.selected.subtract(ids) }
+                }
+                Button {
+                    if plans.count == 1 { dev.inspect(plans[0]) }
+                    else if expanded.contains(kind) { expanded.remove(kind) }
+                    else { expanded.insert(kind) }
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(kind.rawValue).fontWeight(.medium)
+                            Text(selectionSummary(plans, count: count))
+                                .font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 3)
+                        Text(sizeText(total.bytes)).monospacedDigit()
+                        Image(systemName: expanded.contains(kind) ? "chevron.down" : "chevron.right")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.frame(minHeight: 52).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }.padding(.leading, 7).padding(.trailing, 12)
+        }.card()
+        if expanded.contains(kind) {
+            ForEach(plans, id: \.item.path) { entry in
+                HStack(spacing: 9) {
+                    Toggle("Include \(entry.item.displayPath)", isOn: Binding(
+                        get: { dev.selected.contains(entry.item.path) },
+                        set: { include in
+                            if include { dev.selected.insert(entry.item.path) }
+                            else { dev.selected.remove(entry.item.path) }
+                        }
+                    )).labelsHidden().toggleStyle(.checkbox)
+                    Button { dev.inspect(entry) } label: { row(entry) }.buttonStyle(.plain)
+                }.padding(.horizontal, 12).padding(.vertical, 4)
+            }
+        }
+    }
+
+    private func selectionSummary(_ plans: [DevPlan], count: Int) -> String {
+        if plans.count == 1 { return plans[0].summary }
+        let folders = plans.filter { if case .folder = $0.proof { true } else { false } }.count
+        let selected = "\(count.formatted()) of \(plans.count.formatted()) selected"
+        if folders > 0 {
+            return "\(folders) whole \(folders == 1 ? "folder" : "folders") · " + selected
+        }
+        switch plans[0].item.kind {
+        case .environment: return "Bytecode only · " + selected
+        case .node, .next: return "webpack only · " + selected
+        default: return "\(count.formatted()) of \(plans.count.formatted()) locations selected"
+        }
+    }
+
+    private var exclusions: some View {
+        let groups = Dictionary(grouping: dev.kept, by: \.reason)
+        return ForEach(groups.keys.sorted(), id: \.self) { reason in
+            let rows = groups[reason] ?? []
+            Button {
+                if expandedReasons.contains(reason) { expandedReasons.remove(reason) }
+                else { expandedReasons.insert(reason) }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "lock").foregroundStyle(.secondary)
+                    Text(reason).font(.system(size: 12)).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 3)
+                    Text(rows.count.formatted()).monospacedDigit().foregroundStyle(.secondary)
+                    Image(systemName: expandedReasons.contains(reason) ? "chevron.down" : "chevron.right")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(12).contentShape(Rectangle())
+            }.buttonStyle(.plain).card()
+            if expandedReasons.contains(reason) {
+                ForEach(rows) { row in
+                    DevRow(symbol: row.item.kind.icon, title: row.item.kind.rawValue,
+                           subtitle: row.item.displayPath, size: row.item.space.bytes, protected: true) {
+                        dev.openItem(row.item)
+                        dev.message = reason
+                    }
+                }
+            }
+        }
+    }
+
+    private var confirmation: some View {
+        @Bindable var dev = model.development
+        let plans = dev.selectedPlans
+        let total = plans.reduce(Space()) { $0 + $1.space }
+        let folders = plans.filter { if case .folder = $0.proof { true } else { false } }.count
+        return VStack(spacing: 0) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    Text("\(fileCount(total.count)) · \(sizeText(total.bytes))")
+                        .font(.system(size: 21, weight: .semibold))
+                    if folders > 0 {
+                        Label(folders == 1 ? "Includes one whole folder" : "Includes \(folders) whole folders",
+                              systemImage: "folder").fontWeight(.medium)
+                    }
+                    Text("Each selection is checked again. You can restore it from Trash. Space is freed when you empty Trash yourself.").hint()
+                    ForEach(plans, id: \.item.path) { entry in
+                        VStack(alignment: .leading, spacing: 8) {
+                            row(entry)
+                            if case .folder = entry.proof {
+                                Text(entry.explanation).hint()
+                                if let path = entry.reference { Text("Keep ~/" + path).hint() }
+                            }
+                        }.padding(12).card()
+                    }
+                }.padding(17)
+            }
+            Hairline()
+            VStack(spacing: 12) {
+                Toggle("I’ve stopped affected builds and checked the selection.", isOn: $dev.acknowledged)
+                    .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
+                PrimaryAction(title: "Move to Trash", destructive: true, symbol: "trash") {
+                    dev.confirmBatch(retention: model.retention)
+                }.disabled(!dev.acknowledged || plans.isEmpty)
+            }.padding(17)
         }
     }
 
     private func row(_ entry: DevPlan) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(fileCount(entry.space.count)).fontWeight(.medium)
+                Text(entry.summary).fontWeight(.medium)
                 Spacer()
                 Text(sizeText(entry.space.bytes)).monospacedDigit()
                 if !confirming { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }

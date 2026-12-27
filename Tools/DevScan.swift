@@ -28,5 +28,29 @@ struct DevScan {
                 print("  Checked \(sample.count) locations. Matched \(matching.count) files · \(size(matching.bytes))")
             }
         }
+        if CommandLine.arguments.contains("--review") {
+            let started = Date()
+            let verifier = DevVerifier(disk: disk, retention: Retention(), now: start)
+            var firstResult: TimeInterval?
+            var current: DevKind?
+            let review = verifier.review(inventory.items, in: inventory.items) { result, type in
+                if current != type {
+                    current = type
+                    let line = "\(Int(-started.timeIntervalSinceNow)) s · \(result.checked) checked · \(size(result.space.bytes)) verified · checking \(type.rawValue)\n"
+                    FileHandle.standardError.write(Data(line.utf8))
+                }
+                if firstResult == nil && !result.plans.isEmpty { firstResult = -started.timeIntervalSinceNow }
+            }
+            if let firstResult { print("First result in \(String(format: "%.2f", firstResult)) s") }
+            print("Read-only review took \(String(format: "%.2f", -started.timeIntervalSinceNow)) s")
+            print("\(review.checked) checked · \(review.kept.count) kept · \(size(review.space.bytes)) verified")
+            for (kind, plans) in Dictionary(grouping: review.plans, by: \.item.kind) {
+                let total = plans.reduce(Space()) { $0 + $1.space }
+                print("  \(kind.rawValue) · \(plans.count) locations · \(total.count) files · \(size(total.bytes))")
+            }
+            for (message, entries) in Dictionary(grouping: review.kept, by: \.reason) {
+                print("  \(entries.count) kept · \(message)")
+            }
+        }
     }
 }

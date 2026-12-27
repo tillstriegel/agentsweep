@@ -14,12 +14,13 @@ enum Trash {
 }
 
 extension Trash {
-    static func development(_ plan: DevPlan, acknowledged: Bool,
+    static func development(_ plans: [DevPlan], acknowledged: Bool,
                             progress: @Sendable (Int) -> Void) -> DevOutcome {
+        guard let plan = plans.first else { return DevOutcome(block: .notVerified) }
         guard let disk = try? DeveloperDisk() else { return DevOutcome(block: .notLocal) }
         let verifier = DevVerifier(disk: disk, retention: plan.retention, now: Date(), extraRoots: plan.roots,
                                    docker: { try DockerQuery(home: disk.home).records(filters: $0) })
-        return DevCleanup.execute(plan, acknowledged: acknowledged, verifier: verifier, trash: { path in
+        return DevCleanup.execute(plans, acknowledged: acknowledged, verifier: verifier, trash: { path in
             try autoreleasepool {
                 let url = URL(fileURLWithPath: disk.home + "/" + path)
                 try FileManager.default.trashItem(at: url, resultingItemURL: nil)

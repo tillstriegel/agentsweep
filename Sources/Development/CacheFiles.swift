@@ -25,9 +25,18 @@ struct CacheFiles {
     func check(_ item: DevArtifact, reference: String?) throws -> [VerifiedFile] {
         let root = item.path
         if let reference { try Rebuild.independent(root, reference, disk: disk) }
-        if item.kind == .bytecode || item.kind == .swift { try GitGuard.check(root, disk: disk) }
+        if !item.kind.isGlobal { try GitGuard.check(root, disk: disk) }
+        if item.kind == .node || item.kind == .next {
+            return try webpack(item)
+        }
+        if item.kind == .bytecode || item.kind == .environment {
+            var python = PythonCache()
+            try collectPython(item, into: &python)
+            let files = try python.verified(on: disk)
+            guard !files.isEmpty else { throw ReviewBlock.noCache }
+            return files.sorted { $0.path < $1.path }
+        }
         var result: [VerifiedFile] = []
-        var python = PythonCache()
         try disk.walk(root) { path, info in
             guard let stamp = Fingerprint.eligible(info),
                   retention.permits(.cache, modified: stamp.modified, at: now), !DeveloperDisk.protected(info),
@@ -35,9 +44,6 @@ struct CacheFiles {
             let name = String(path.dropFirst(root.count + 1))
             let input: Data?
             switch item.kind {
-            case .bytecode:
-                try python.consider(path: path, name: name, root: root, stamp: stamp, disk: disk)
-                return
             case .xcode, .swift: input = try module(path: path, name: name, kind: item.kind)
             case .cargo, .npm, .pip, .gradle:
                 guard let reference, Self.archive(name, kind: item.kind) else { return }
@@ -54,9 +60,88 @@ struct CacheFiles {
             result.append(VerifiedFile(path: path, fingerprint: stamp, evidence: input,
                                        input: reference.map { $0 + "/" + name }))
         }
-        result += try python.verified(on: disk)
-        guard !result.isEmpty else { throw ReviewBlock.noMatch }
+        guard !result.isEmpty else { throw reference == nil ? ReviewBlock.noCache : ReviewBlock.noMatch }
         return result.sorted { $0.path < $1.path }
+    }
+
+    // The environment itself stays intact. Only compiler output beside a readable
+    // source module qualifies, even for environments without a dependency lock.
+    func collectPython(_ item: DevArtifact, into python: inout PythonCache) throws {
+        let env = item.kind == .environment
+        let root = item.path
+        if env {
+            let config = try disk.read(root + "/pyvenv.cfg", maxBytes: 65_536)
+            guard String(decoding: config, as: UTF8.self).split(whereSeparator: \.isNewline)
+                .contains(where: { $0.hasPrefix("home = /") }) else { throw ReviewBlock.noInputs }
+        }
+        try disk.walk(env ? root + "/lib" : root) { path, info in
+            guard path.hasSuffix(".pyc"), let stamp = Fingerprint.eligible(info),
+                  retention.permits(.cache, modified: stamp.modified, at: now), !DeveloperDisk.protected(info),
+                  Rule.validPath(path) else { return }
+            let directory = (path as NSString).deletingLastPathComponent
+            if env {
+                let relative = directory.dropFirst(root.count + 1)
+                guard relative.wholeMatch(of: /lib\/python3\.[0-9]+\/site-packages\/(?:[a-zA-Z0-9_]+\/)*__pycache__/)
+                        != nil else { return }
+            } else if directory != root { return }
+            try python.consider(path: path, name: (path as NSString).lastPathComponent,
+                                root: directory, stamp: stamp, disk: disk)
+        }
+    }
+
+    // Restrict webpack cleanup to serialized packs. Next.js also keeps application
+    // data (including fetch responses) under cache/, which must stay untouched.
+    private func webpack(_ item: DevArtifact) throws -> [VerifiedFile] {
+        let root = item.path + (item.kind == .next ? "/cache/webpack" : "/.cache/webpack")
+        guard disk.metadata(root) != nil else { throw ReviewBlock.noCache }
+        let parent = (item.path as NSString).deletingLastPathComponent
+        let inputs = try BuildInputs.read(for: item.kind == .next ? .next : .dist, parent: parent, disk: disk)
+        let source = parent + "/package.json"
+        let digest = try disk.digest(source)
+        guard let manifest = inputs.files["package.json"], Data(SHA256.hash(data: manifest)) == digest
+        else { throw ReviewBlock.changed }
+        var result: [VerifiedFile] = []
+        try disk.walk(root) { path, info in
+            guard let stamp = Fingerprint.eligible(info), !DeveloperDisk.protected(info),
+                  retention.permits(.cache, modified: stamp.modified, at: now),
+                  path.dropFirst(root.count + 1).wholeMatch(of: /(?:client|server|edge-server|default)-(?:development|production)(?:-fallback)?\/(?:index|[0-9]+)\.pack(?:\.gz)?(?:\.old)?/) != nil,
+                  !disk.hasResourceFork(path) else { return }
+            let compressed = path.hasSuffix(".gz") || path.hasSuffix(".gz.old")
+            let header: Data
+            let size: Int64
+            if compressed {
+                guard stamp.size <= 64 * 1024 * 1024 else { return }
+                let bytes = try disk.read(path, maxBytes: 64 * 1024 * 1024)
+                guard let decoded = try? Gzip.decode(bytes, limit: 128 * 1024 * 1024) else { return }
+                header = decoded
+                size = Int64(decoded.count)
+            } else {
+                header = try disk.read(path, maxBytes: 65_536, prefixOnly: true)
+                size = stamp.size
+            }
+            guard Self.validPack(header, size: size) else { return }
+            result.append(VerifiedFile(path: path, fingerprint: stamp, evidence: digest, input: source))
+        }
+        guard !result.isEmpty else { throw ReviewBlock.noCache }
+        return result.sorted { $0.path < $1.path }
+    }
+
+    // webpack's FileMiddleware stores a version, section count and signed
+    // lengths. Negative lengths describe references, which we never follow.
+    private static func validPack(_ header: Data, size: Int64) -> Bool {
+        guard header.count >= 12, header.starts(with: [0x77, 0x70, 0x63, 0x01]) else { return false }
+        return header.withUnsafeBytes { bytes in
+            let count = Int(bytes.loadUnaligned(fromByteOffset: 4, as: UInt32.self))
+            let start = 8 + 4 * count
+            guard count > 0, start <= min(header.count, 65_536) else { return false }
+            var total = Int64(start)
+            for offset in stride(from: 8, to: start, by: 4) {
+                let length = Int64(bytes.loadUnaligned(fromByteOffset: offset, as: Int32.self))
+                guard length >= 0 || length < -8 else { return false }
+                total += abs(length)
+            }
+            return total == size && total > start
+        }
     }
 
     private func validPayload(path: String, name: String, kind: DevKind) throws -> Bool {

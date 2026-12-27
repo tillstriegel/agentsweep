@@ -47,6 +47,52 @@ struct CompilerTest {
         guard case .files(let files) = plan.proof, files.count == 1, files.first!.path.hasSuffix("/demo.cpython-39.pyc")
         else { fatalError("Expected the matching bytecode file only") }
         print("PASS  Isolated compilation matched the complete module, skipped damage and never executed the source.")
+        let venv = root + "/.venv"
+        let package = venv + "/lib/python3.9/site-packages/demo"
+        try manager.createDirectory(atPath: package + "/__pycache__", withIntermediateDirectories: true)
+        try Data(config.utf8).write(to: URL(fileURLWithPath: venv + "/pyvenv.cfg"), options: .withoutOverwriting)
+        let module = package + "/library.py"
+        try Data(source.utf8).write(to: URL(fileURLWithPath: module), options: .withoutOverwriting)
+        let library = Fingerprint.read(module)!
+        let output = try LocalTool.run("/usr/bin/sandbox-exec",
+            ["-p", "(version 1) (allow default) (deny network*) (deny file-write*)", python,
+             "-I", "-B", "-S", "-c", script, module, String(library.modifiedSeconds), String(library.size)],
+            output: true, input: Data(source.utf8))
+        let bytecode = package + "/__pycache__/library.cpython-39.pyc"
+        try output.data.write(to: URL(fileURLWithPath: bytecode), options: .withoutOverwriting)
+        try output.data.write(to: URL(fileURLWithPath: package + "/library.pyc"), options: .withoutOverwriting)
+        try output.data.write(to: URL(fileURLWithPath: package + "/__pycache__/orphan.cpython-39.pyc"),
+                              options: .withoutOverwriting)
+        let verifier = DevVerifier(disk: disk, retention: Retention(), now: now)
+        let mixed = try DevScanner(disk: disk).scan(at: now).items
+        let review = verifier.review(mixed, in: mixed)
+        guard review.plans.count == 2, review.space.count == 2, review.plans.contains(plan),
+              let partial = review.plans.first(where: { $0.item.kind == .environment }) else {
+            fatalError("Standalone and environment bytecode should qualify without a second build or a requirements file.")
+        }
+        var moves: [String] = []
+        let tested = DevCleanup.execute(partial, acknowledged: true, verifier: verifier,
+                                        trash: { moves.append($0) }, native: { _ in fatalError() })
+        guard tested.moved.count == 1, moves == [String(bytecode.dropFirst(local.count + 1))] else {
+            fatalError("The environment, sources, orphaned files and sourceless modules must stay in place.")
+        }
+        let selection = review.plans
+        var batchMoves: [String] = []
+        let batch = DevCleanup.execute(selection, acknowledged: true, verifier: verifier,
+                                       trash: { batchMoves.append($0) }, native: { _ in fatalError() })
+        guard batch.moved == review.space && Set(batchMoves) == Set(moves + files.map(\.path)) else {
+            fatalError("Batch and single-location checks must agree on every file.")
+        }
+        // A new hard link invalidates only this source, even if its contents did not change.
+        try manager.linkItem(atPath: file, toPath: root + "/linked.py")
+        var stillValid: [String] = []
+        let stale = DevCleanup.execute(selection, acknowledged: true, verifier: verifier,
+                                       trash: { stillValid.append($0) }, native: { _ in fatalError() })
+        guard stillValid == moves && stale.errors == 1 && stale.moved == partial.space else {
+            fatalError("A changed source must be excluded from a mixed selection.")
+        }
+        print("PASS  A newly shared input blocks only its own files during simulated mixed cleanup.")
+        print("PASS  Batch and individual review agree. Only reproducible __pycache__ files qualify inside a virtual environment.")
         let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: file))
         do {
             try DevVerifier.checkIdle(root)

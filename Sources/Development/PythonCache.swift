@@ -13,9 +13,10 @@ struct PythonCache {
 
     private struct Module {
         let source: String
-        let file: VerifiedFile
+        let input: Fingerprint
+        let path: String
+        let stamp: Fingerprint
         let optimization: Int
-        let length: Int64
     }
 
     private var byInterpreter: [String: [Module]] = [:]
@@ -38,9 +39,9 @@ struct PythonCache {
               header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) }) == UInt32(truncatingIfNeeded: input.modifiedSeconds),
               header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self) }) == input.size,
               !disk.hasResourceFork(path) else { return }
-        let file = VerifiedFile(path: path, fingerprint: stamp, evidence: try disk.digest(source), input: source)
         let level = match.3.flatMap { Int($0) } ?? 0
-        byInterpreter[interpreter, default: []].append(Module(source: source, file: file, optimization: level, length: input.size))
+        byInterpreter[interpreter, default: []].append(Module(source: source, input: input, path: path,
+                                                              stamp: stamp, optimization: level))
     }
 
     func verified(on disk: DeveloperDisk) throws -> [VerifiedFile] {
@@ -60,15 +61,16 @@ struct PythonCache {
             for module in modules {
                 try Task.checkCancellation()
                 let source = try disk.read(module.source, maxBytes: 2_097_152)
-                guard Data(SHA256.hash(data: source)) == module.file.evidence,
+                guard let info = disk.metadata(module.source), Fingerprint.eligible(info) == module.input,
                       let text = String(data: source, encoding: .utf8), !text.contains("\0") else { continue }
-                let cache = try disk.read(module.file.path, maxBytes: 16_777_216)
+                let cache = try disk.read(module.path, maxBytes: 16_777_216)
                 let digest = Data(SHA256.hash(data: cache.dropFirst(16))).base64EncodedString()
                 batch.append(Input(path: disk.home + "/" + module.source, text: text,
                                    optimization: module.optimization, expected: digest))
-                files.append(module.file)
-                bytes += module.length
-                if bytes >= 2_097_152 || files.count == 100 { try flush() }
+                files.append(VerifiedFile(path: module.path, fingerprint: module.stamp,
+                                          evidence: Data(SHA256.hash(data: source)), input: module.source))
+                bytes += module.input.size
+                if bytes >= 4_194_304 || files.count == 384 { try flush() }
             }
             try flush()
         }

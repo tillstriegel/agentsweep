@@ -92,8 +92,14 @@ final class DevScanner {
               seenFolders.insert(root.st_ino).inserted else { return }
         var usage = Space()
         var latest = DeveloperDisk.modified(root)
+        var oldestFile = Date.distantFuture
         var blocked: String?
-        if let inputs, kind != .swift, !BuildInputs.hasRecipe(kind, in: inputs) {
+        // A virtual environment can contain independently reproducible Python caches
+        // even when we cannot verify the environment as a whole.
+        if let inputs, kind != .swift, kind != .environment, !BuildInputs.hasRecipe(kind, in: inputs) {
+            blocked = ReviewBlock.noInputs.message
+        }
+        if kind == .environment, disk.metadata(path + "/pyvenv.cfg") == nil {
             blocked = ReviewBlock.noInputs.message
         }
         if kind == .cargo, path != ".cargo/registry/cache" {
@@ -104,11 +110,13 @@ final class DevScanner {
         }
         do {
             try disk.walk(path) { _, info in
-                latest = max(latest, DeveloperDisk.modified(info))
+                let modified = DeveloperDisk.modified(info)
+                latest = max(latest, modified)
                 if DeveloperDisk.protected(info), kind.isManagerStore || (!kind.isGlobal && kind != .swift && kind != .bytecode) {
                     blocked = ReviewBlock.unsafe.message
                 }
                 guard info.st_mode & S_IFMT == S_IFREG else { return }
+                oldestFile = min(oldestFile, modified)
                 if info.st_nlink > 1 && !sharedFiles.insert(info.st_ino).inserted { return }
                 usage.add(max(0, info.st_blocks) * 512)
             }
@@ -119,6 +127,6 @@ final class DevScanner {
         }
         guard usage.bytes > 0 || blocked == ReviewBlock.unavailable.message else { return }
         result.items.append(DevArtifact(path: path, kind: kind, space: usage, latest: latest,
-                                        device: root.st_dev, inode: root.st_ino, blocked: blocked))
+                                        device: root.st_dev, inode: root.st_ino, blocked: blocked, oldestFile: oldestFile))
     }
 }

@@ -118,7 +118,7 @@ struct ReviewView: View {
     }
 }
 
-private struct SelectionBox: View {
+struct SelectionBox: View {
     let count: Int
     let total: Int
     let label: String

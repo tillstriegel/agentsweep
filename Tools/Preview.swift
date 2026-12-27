@@ -2,10 +2,11 @@ import SwiftUI
 
 // Replace the live adapter in this target, including when a preview is clicked.
 enum Trash {
-    static func development(_ plan: DevPlan, acknowledged: Bool,
+    static func development(_ plans: [DevPlan], acknowledged: Bool,
                             progress: @Sendable (Int) -> Void) -> DevOutcome {
-        guard acknowledged else { return DevOutcome(block: .notVerified) }
-        return plan.irreversible ? DevOutcome(toolFinished: true) : DevOutcome(moved: plan.space)
+        guard acknowledged, let first = plans.first else { return DevOutcome(block: .notVerified) }
+        if first.irreversible { return DevOutcome(toolFinished: true) }
+        return DevOutcome(moved: plans.reduce(Space()) { $0 + $1.space })
     }
 
     static func execute(_ plan: CleanupPlan, progress: @Sendable (Int) -> Void) -> Outcome {
@@ -66,6 +67,48 @@ struct Preview {
         let rebuild = Rebuild(reference: "Code/atlas-clean/node_modules", instruction: "npm ci",
                               stamp: Data(), space: item.space)
         return DevPlan(item: item, retention: Retention(), roots: [], reference: rebuild.reference, proof: .folder(rebuild))
+    }
+
+    static func mixedReview(_ inventory: DevInventory) -> DevBatchReview {
+        var result = DevBatchReview()
+        for item in inventory.items {
+            if item == inventory.items[0] {
+                result.include(developmentPlan(inventory))
+                continue
+            }
+            let prefix: String
+            let suffix: String
+            let count: Int
+            let bytes: Int64
+            switch item.kind {
+            case .environment:
+                prefix = "lib/python3.13/site-packages/demo/__pycache__/module_"
+                suffix = ".cpython-313.pyc"
+                count = 156
+                bytes = 165_000
+            case .next:
+                prefix = "cache/webpack/client-production/"
+                suffix = ".pack"
+                count = 24
+                bytes = 9_460_000
+            case .swift:
+                prefix = "Modules/Swift-"
+                suffix = ".swiftmodule"
+                count = 8
+                bytes = 6_950_000
+            default:
+                let reason: ReviewBlock = item.kind.isManagerStore ? .separate : .noCache
+                result.keep(item, item.blocked ?? reason.message)
+                continue
+            }
+            let files = (1...count).map { number in
+                let stamp = Fingerprint(device: 1, inode: ino_t(number), size: bytes, bytes: bytes,
+                                        modifiedSeconds: 1_755_648_100, modifiedNanos: 0, changedSeconds: 0, changedNanos: 0)
+                return VerifiedFile(path: item.path + "/" + prefix + String(number) + suffix, fingerprint: stamp, evidence: Data())
+            }
+            result.include(DevPlan(item: item, retention: Retention(), roots: [], reference: nil, proof: .files(files)))
+        }
+        return result
     }
 
     static func batch() -> [DevPlan] {
@@ -166,7 +209,9 @@ struct Preview {
                 let image = view.bitmapImageRepForCachingDisplay(in: box)!
                 view.cacheDisplay(in: box, to: image)
                 let png = image.representation(using: .png, properties: [:])!
-                try png.write(to: folder.appendingPathComponent("\(scheme)-\(name).png"))
+                let documentationNames = ["development": "development-home", "batch": "development-review"]
+                let filename = framed ? documentationNames[name] ?? name : name
+                try png.write(to: folder.appendingPathComponent("\(scheme)-\(filename).png"))
             }
             let samples: [Int64] = [1200, 1700, 2100, 1500, 1820, 1430, 1700, 1900, 2230]
             for (index, amount) in samples.enumerated() {
@@ -185,8 +230,14 @@ struct Preview {
             if framed {
                 overview.items = sample.items.filter { [.node, .environment, .xcode, .pnpm].contains($0.kind) }
             }
+            dev.previewScan()
+            try render("preparing")
+            dev.toggleQueuedReview(retention: model.retention)
+            try render("queued")
+            dev.stop()
             dev.display(overview)
             try render("development")
+            try render("development-small", height: 360)
             dev.openGroup(.node)
             try render("projects")
             dev.openItem(sample.items[0])
@@ -200,13 +251,21 @@ struct Preview {
             dev.acknowledged = true
             try render("project-confirm-small", height: 390)
             dev.close()
-            let batchPlans = batch()
-            dev.previewBatch(batchPlans)
-            dev.selected = Set(batchPlans.prefix(2).map(\.item.path))
+            let mixed = mixedReview(sample)
+            dev.previewBatch(mixed.plans, all: true, excluded: mixed.kept)
+            dev.selected = Set(mixed.plans.filter { $0.item.kind != .node }.map(\.item.path))
             try render("batch")
-            dev.page = .batchConfirm(.bytecode)
+            try render("batch-small", height: 360)
+            dev.selected.insert(sample.items[0].path)
+            dev.reviewSelection()
             try render("batch-confirm")
+            try render("batch-confirm-small", height: 360)
+            dev.previewBatch([], all: true, excluded: mixed.kept)
+            try render("kept")
+            dev.previewBatch(mixed.plans, all: true, excluded: [], checkingType: .bytecode)
+            try render("checking")
             dev.close()
+            dev.leaveReview()
             dev.openItem(sample.items[6])
             try render("sdk")
             let uv = sample.items.first { $0.kind == .uv }!

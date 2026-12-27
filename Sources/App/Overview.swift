@@ -12,7 +12,6 @@ struct DashboardHeader: View {
                 Text("AgentSweep").font(.system(size: 16, weight: .semibold))
                 Spacer()
                 if development {
-                    IconButton(symbol: "folder.badge.gearshape", label: "Scan folders") { dev.page = .folders }
                     if dev.scanStatus != nil {
                         IconButton(symbol: "stop.circle", label: "Stop scan") { dev.stop() }
                     } else {

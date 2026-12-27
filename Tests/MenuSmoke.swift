@@ -43,8 +43,93 @@ struct MenuSmoke {
             }
             try await click(256, 61)
             guard case .development = model.screen else { print("FAIL  Development tab"); exit(1) }
+            let mixed = Preview.mixedReview(sample)
+            dev.sampleReview = mixed
+            dev.previewScan()
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(189, content.bounds.height - 34)
+            precondition(dev.queuedReview == model.retention && dev.selected.isEmpty)
+            try await click(189, content.bounds.height - 34)
+            precondition(dev.queuedReview == nil && dev.scanStatus != nil)
+            try await click(189, content.bounds.height - 34)
+            dev.close()
+            dev.previewScan(sample)
+            guard case .batch(nil) = dev.page, dev.queuedReview == nil, dev.selected.isEmpty else {
+                print("FAIL  Queued review after scan"); exit(1)
+            }
+            dev.leaveReview()
+            try await Task.sleep(for: .milliseconds(260))
+            print("PASS  Queue, cancel and open a review after scanning with no items selected")
+            try await click(189, content.bounds.height - 34)
+            guard case .batch(nil) = dev.page, dev.batch == mixed.plans, dev.selected.isEmpty,
+                  dev.verifiedBytes == mixed.space.bytes, dev.kept.count == mixed.kept.count else {
+                print("FAIL  Dashboard cleanup did not open a mixed review")
+                exit(1)
+            }
+            try await click(189, content.bounds.height - 34)
+            guard case .batch(nil) = dev.page else { print("FAIL  Continue without a selection"); exit(1) }
+            try await click(145, 171)
+            guard case .detail = dev.page else { print("FAIL  Inspect whole folder"); exit(1) }
+            try await click(189, content.bounds.height - 34)
+            guard case .batch(nil) = dev.page, dev.selectedPlans == [mixed.plans[0]] else {
+                print("FAIL  Add a verified folder without leaving batch review"); exit(1)
+            }
+            try await click(145, 301)
+            guard case .contents = dev.page else { print("FAIL  Inspect verified files"); exit(1) }
+            try await click(189, content.bounds.height - 34)
+            guard case .batch(nil) = dev.page, dev.selected.count == 2 else {
+                print("FAIL  Add verified files and keep the existing selection"); exit(1)
+            }
+            try await click(355, 80)
+            guard dev.selectedPlans == mixed.plans, dev.selected.count == mixed.plans.count else {
+                print("FAIL  Select all must only include verified locations")
+                exit(1)
+            }
+            try await click(189, content.bounds.height - 34)
+            guard case .batchConfirm(nil) = dev.page, !dev.acknowledged else {
+                print("FAIL  Missing mixed confirmation"); exit(1)
+            }
+            try await click(189, content.bounds.height - 34)
+            guard case .batchConfirm = dev.page else { print("FAIL  Action without acknowledgment"); exit(1) }
+            dev.acknowledged = true
+            dev.confirmBatch(retention: Retention(days: 30))
+            guard case .batchConfirm = dev.page else { print("FAIL  Stale age policy"); exit(1) }
+            try await click(22, 23)
+            guard case .batch(nil) = dev.page, !dev.acknowledged, dev.selectedPlans == mixed.plans else {
+                print("FAIL  Back must clear consent and keep the selection"); exit(1)
+            }
+            try await click(22, 23)
+            guard case .overview = dev.page, dev.selected.isEmpty else { print("FAIL  Exit review"); exit(1) }
+            print("PASS  Dashboard review, verified selections, consent, changed age and Back")
             try await click(135, 292)
             guard case .group(.environment) = dev.page else { print("FAIL  Group selection"); exit(1) }
+            var emptyReview = DevBatchReview()
+            for entry in sample.items where entry.kind == .environment {
+                emptyReview.keep(entry, ReviewBlock.noCache.message)
+            }
+            dev.sampleReview = emptyReview
+            try await click(189, content.bounds.height - 34)
+            guard case .batch(.environment) = dev.page, dev.batch.isEmpty, dev.kept.count == 3 else {
+                print("FAIL  Expected reasons for kept locations"); exit(1)
+            }
+            dev.sampleReview = mixed
+            try await click(189, content.bounds.height - 34)
+            guard case .batch(nil) = dev.page, dev.batch == mixed.plans, dev.selected.isEmpty else {
+                print("FAIL  Empty type must offer an all-types review"); exit(1)
+            }
+            dev.sampleReview = nil
+            dev.previewBatch(mixed.plans, all: true, checkingType: .bytecode)
+            dev.selected.insert(mixed.plans[0].item.path)
+            dev.close()
+            precondition(dev.checking && dev.selected.isEmpty && !dev.acknowledged)
+            dev.selected.insert(mixed.plans[0].item.path)
+            dev.reviewSelection()
+            guard case .batchConfirm(nil) = dev.page, !dev.checking, dev.selectedPlans == [mixed.plans[0]] else {
+                print("FAIL  Continue with the checked subset only"); exit(1)
+            }
+            print("PASS  Per-type review, empty-state recovery, background checks and early continuation")
+            dev.openGroup(.environment)
+            try await Task.sleep(for: .milliseconds(260))
             try await click(160, 160)
             guard case .detail = dev.page, dev.plan == nil else { print("FAIL  Project details"); exit(1) }
             dev.showConfirmation()

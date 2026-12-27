@@ -67,7 +67,7 @@ case "${1:-release}" in
         printf 'Built %s and %s\n' "$app" "$out/AgentSweep-macOS.zip"
         ;;
     *)
-        echo "Usage: ./build.sh [release [folder] | test | scan [--verify] | dev-scan [--verify] | compiler-test | preview [folder] | screenshots [folder] | menu-test]" >&2
+        echo "Usage: ./build.sh [release [folder] | test | scan [--verify] | dev-scan [--verify|--review] | compiler-test | preview [folder] | screenshots [folder] | menu-test]" >&2
         exit 2
         ;;
 esac

@@ -17,25 +17,44 @@ struct Evidence {
 }
 
 struct Rebuild: Equatable, Sendable {
-    let reference: String
+    let reference: String?
     let instruction: String
     let stamp: Data
     let space: Space
     var originalIdentity: Data = Data()
     var referenceIdentity: Data = Data()
+    var packageInputs: [VerifiedFile] = []
 
     func recheck(_ item: DevArtifact, on disk: DeveloperDisk) throws {
         try GitGuard.check(item.path, disk: disk)
-        try Self.independent(item.path, reference, disk: disk)
-        guard try Tree.identity(of: reference, on: disk) == referenceIdentity,
-              try Tree.identity(of: item.path, on: disk) == originalIdentity else { throw ReviewBlock.changed }
+        if let reference {
+            try Self.independent(item.path, reference, disk: disk)
+            guard try Tree.identity(of: reference, on: disk) == referenceIdentity else { throw ReviewBlock.changed }
+        } else {
+            guard item.kind == .node, !packageInputs.isEmpty else { throw ReviewBlock.notVerified }
+            for input in packageInputs {
+                guard let info = disk.metadata(input.path), Fingerprint.eligible(info) == input.fingerprint,
+                      !DeveloperDisk.protected(info) else { throw ReviewBlock.changed }
+            }
+        }
+        guard try Tree.identity(of: item.path, on: disk) == originalIdentity else { throw ReviewBlock.changed }
+    }
+
+    static func npm(_ item: DevArtifact, on disk: DeveloperDisk, now: Date, retention: Retention) throws -> Self {
+        guard item.kind == .node, retention.permits(.cache, modified: item.latest, at: now) else { throw ReviewBlock.recent }
+        try GitGuard.check(item.path, disk: disk)
+        let install = try NpmInstall.check(item.path, on: disk)
+        let original = try Tree.inspect(item.path, kind: .node, on: disk, install: install)
+        guard original.inode == item.inode, original.space == item.space else { throw ReviewBlock.changed }
+        guard retention.permits(.cache, modified: original.latest, at: now) else { throw ReviewBlock.recent }
+        return Self(reference: nil, instruction: "npm ci", stamp: original.contents, space: original.space,
+                    originalIdentity: original.identity, packageInputs: install.inputs)
     }
 
     static func compare(_ item: DevArtifact, to reference: String, on disk: DeveloperDisk,
                         now: Date, retention: Retention) throws -> Rebuild {
         let path = item.path
         try independent(path, reference, disk: disk)
-        try GitGuard.check(path, disk: disk)
         let parent = (path as NSString).deletingLastPathComponent
         let other = (reference as NSString).deletingLastPathComponent
         var evidence = Evidence()
@@ -65,6 +84,7 @@ struct Rebuild: Equatable, Sendable {
             instruction = inputs.instruction
         }
 
+        try GitGuard.check(path, disk: disk)
         let original = try Tree.inspect(path, kind: item.kind, on: disk)
         guard original.inode == item.inode, original.space == item.space else { throw ReviewBlock.changed }
         guard retention.permits(.cache, modified: original.latest, at: now) else { throw ReviewBlock.recent }
@@ -124,7 +144,7 @@ private struct Tree {
         return evidence.digest()
     }
 
-    static func inspect(_ root: String, kind: DevKind, on disk: DeveloperDisk) throws -> Self {
+    static func inspect(_ root: String, kind: DevKind, on disk: DeveloperDisk, install: NpmInstall? = nil) throws -> Self {
         var entries: [String: Entry] = [:]
         var latest = Date.distantPast
         var space = Space()
@@ -139,18 +159,23 @@ private struct Tree {
             }
             let digest: Data
             switch info.st_mode & S_IFMT {
-            case S_IFDIR: digest = Data()
+            case S_IFDIR:
+                if let install, !name.isEmpty, !install.directories.contains(name) { throw ReviewBlock.noMatch }
+                digest = Data()
             case S_IFREG:
                 guard info.st_nlink == 1, !disk.hasResourceFork(path) else { throw ReviewBlock.unsafe }
                 space.add(info.st_blocks * 512)
                 digest = try content(path, name: name, root: root, kind: kind, disk: disk)
+                if let install, install.files[name] != digest { throw ReviewBlock.noMatch }
             case S_IFLNK:
                 digest = try disk.safeLink(path: path, root: root, name: name, kind: kind)
+                if let install, install.links[name] != String(data: digest, encoding: .utf8) { throw ReviewBlock.unsafe }
             default: throw ReviewBlock.unsafe
             }
             entries[name] = Entry(digest: digest, identity: stamp(info), mode: info.st_mode)
         }
         guard space.bytes > 0, recognized(entries, kind: kind) else { throw ReviewBlock.unsafe }
+        if let install, space.count != install.files.count { throw ReviewBlock.noMatch }
         if kind == .environment {
             let config = try disk.read(root + "/pyvenv.cfg", maxBytes: 65_536)
             guard let text = String(data: config, encoding: .utf8),
