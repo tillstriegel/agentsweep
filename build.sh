@@ -48,8 +48,10 @@ case "${1:-release}" in
             out="$(mktemp -d "$out/build-XXXXXX")"
         fi
         app="$out/AgentSweep.app"
+        source scripts/sparkle.sh
+        sparkle_prepare
         plutil -lint Info.plist
-        "${compiler[@]}" -Osize "${core[@]}" "${development[@]}" Sources/App/*.swift -o .build/AgentSweep
+        "${compiler[@]}" -Osize "${core[@]}" "${development[@]}" Sources/App/*.swift -D APP_UPDATES -F "$SPARKLE_DIR" -framework Sparkle -Xlinker -rpath -Xlinker '@loader_path/../Frameworks' -o .build/AgentSweep
         if [[ ! -f .build/AgentSweep.icns || Sources/App/Artwork.swift -nt .build/AgentSweep.icns || Tools/Icon.swift -nt .build/AgentSweep.icns ]]; then
             "${compiler[@]}" Sources/App/Artwork.swift Tools/Icon.swift -o .build/icon
             .build/icon .build/AgentSweep.iconset
@@ -59,8 +61,7 @@ case "${1:-release}" in
         cp Info.plist "$app/Contents/Info.plist"
         cp .build/AgentSweep "$app/Contents/MacOS/AgentSweep"
         cp .build/AgentSweep.icns "$app/Contents/Resources/AgentSweep.icns"
-        codesign --force --sign - --options runtime --timestamp=none "$app"
-        codesign --verify --strict "$app"
+        sparkle_embed "$app"
         ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "$out/AgentSweep-macOS.zip"
         unzip -tq "$out/AgentSweep-macOS.zip"
         printf 'Built %s and %s\n' "$app" "$out/AgentSweep-macOS.zip"

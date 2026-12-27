@@ -5,6 +5,9 @@ import SwiftUI
 struct AgentSweep {
     @MainActor static func main() {
         let app = NSApplication.shared
+        #if APP_UPDATES
+        if CommandLine.arguments.contains("--check-updater") { AppUpdates.verifyPackaging() }
+        #endif
         let controller = StatusController(model: SweepModel())
         app.delegate = controller
         app.setActivationPolicy(.accessory)
@@ -19,6 +22,9 @@ final class StatusController: NSObject, NSApplicationDelegate, NSPopoverDelegate
     private let popover = NSPopover()
     private var fallback: NSPanel?
     private(set) var item: NSStatusItem!
+    #if APP_UPDATES
+    private var updates: AppUpdates?
+    #endif
     private var timer: Timer?
     private var pickingFolder = false
 
@@ -30,6 +36,9 @@ final class StatusController: NSObject, NSApplicationDelegate, NSPopoverDelegate
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if APP_UPDATES
+        updates = AppUpdates()
+        #endif
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.autosaveName = "AgentSweepIndicator"
         guard let button = item.button else { return }
@@ -52,6 +61,17 @@ final class StatusController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         DispatchQueue.main.async { [weak self] in self?.show() }
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let moving: Bool
+        if case .moving = model.screen { moving = true } else { moving = false }
+        guard moving || model.development.executing else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Finish the current cleanup before quitting."
+        alert.informativeText = "Wait for the cleanup to finish, then try again."
+        alert.runModal()
+        return .terminateCancel
+    }
+
     private func updateStatus() {
         guard let button = item.button else { return }
         let size = sizeText(model.cacheTotal.bytes)
@@ -71,6 +91,9 @@ final class StatusController: NSObject, NSApplicationDelegate, NSPopoverDelegate
             let open = menu.addItem(withTitle: "Open AgentSweep", action: #selector(show), keyEquivalent: "")
             open.target = self
             menu.addItem(.separator())
+            #if APP_UPDATES
+            if let updates { menu.addItem(updates.menuItem()) }
+            #endif
             menu.addItem(withTitle: "Quit AgentSweep", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
         } else if visibleWindow != nil {
