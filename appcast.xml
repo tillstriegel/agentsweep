@@ -1,12 +1,24 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
-  <channel>
-    <title>AgentSweep Updates</title>
-    <link>https://github.com/tillstriegel/agentsweep/releases</link>
-    <sparkle:bundleIdentifier>local.agentsweep.AgentSweep</sparkle:bundleIdentifier>
-  </channel>
-</rss><!-- sparkle-signatures:
-edSignature: MjZcCYtOrJqRKxlXatvUXceSuvH+jbHXbvBPkvRZ8vJnxE6pWBvS4Py/SgbUHIMq15Ar4BtLZG0m8/8/RwMUCQ==
-length: 602
+-->
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>AgentSweep Updates</title>
+        <link>https://github.com/tillstriegel/agentsweep/releases</link>
+        <sparkle:bundleIdentifier>local.agentsweep.AgentSweep</sparkle:bundleIdentifier>
+        <item>
+            <title>1.2.0</title>
+            <pubDate>Sun, 27 Dec 2026 14:32:11 +0100</pubDate>
+            <sparkle:version>3</sparkle:version>
+            <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/tillstriegel/agentsweep/releases/download/v1.2.0/AgentSweep-macOS.zip" length="3014244" type="application/octet-stream" sparkle:edSignature="V9gO6ihaCvozndEfD3vLrzeTRv9WWfcAaPKyJaaByPmhH4wEOUolHuxoYTM00mZ4mzv+EFLZInYEfVl9iWFUBA=="/>
+        </item>
+    </channel>
+</rss>
+<!-- sparkle-signatures:
+edSignature: kUzIVkLo2U2cNgxsfi6OaC68KIoMrIACiV+21bmENRJhVO4+tY93bGGLwuDSfzOdXl/NYvfwGZUmjy13dsZwCg==
+length: 1309
 -->
