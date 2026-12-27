@@ -8,6 +8,24 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <link>https://github.com/tillstriegel/agentsweep/releases</link>
         <sparkle:bundleIdentifier>local.agentsweep.AgentSweep</sparkle:bundleIdentifier>
         <item>
+            <title>1.3.0</title>
+            <pubDate>Sun, 27 Dec 2026 19:42:09 +0100</pubDate>
+            <sparkle:version>4</sparkle:version>
+            <sparkle:shortVersionString>1.3.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>Review development cleanup in one place</h2>
+<p>Open <strong>Development</strong> and choose <strong>Review cleanup</strong>. Select verified items as results arrive, or queue the review while the scan runs.</p>
+<ul>
+<li>Remove reproducible Python bytecode without removing the virtual environment.</li>
+<li>Check webpack caches and supported npm installations without a second build.</li>
+<li>Open <strong>Kept on disk</strong> to see why other files stay in place.</li>
+</ul>
+<p>Nothing starts selected in Development. AgentSweep checks your selection again before moving files to Trash. Logs and chats still require a separate opt-in.</p>
+]]></description>
+            <enclosure url="https://github.com/tillstriegel/agentsweep/releases/download/v1.3.0/AgentSweep-macOS.zip" length="3119577" type="application/octet-stream" sparkle:edSignature="sY6FRlYhBEQ4+BjmsUHMx9LE6yPkbGetwpgnCeqZjX/y3a7balcf8FnC1WUtQTCjcJIsEAK50NALREJC3fVNBQ=="/>
+        </item>
+        <item>
             <title>1.2.0</title>
             <pubDate>Sun, 27 Dec 2026 14:32:11 +0100</pubDate>
             <sparkle:version>3</sparkle:version>
@@ -19,6 +37,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: kUzIVkLo2U2cNgxsfi6OaC68KIoMrIACiV+21bmENRJhVO4+tY93bGGLwuDSfzOdXl/NYvfwGZUmjy13dsZwCg==
-length: 1309
+edSignature: jwGh+paexGbME0wooLAd239QVhZAfX94bS8UOCTV9cA3xuYxQPVZBGK44a+mUzyPcog9l6759Mi6PVC2ETo/DQ==
+length: 2695
 -->
