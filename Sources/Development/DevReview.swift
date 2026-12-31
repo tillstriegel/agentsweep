@@ -11,12 +11,12 @@ struct DevPlan: Equatable, Sendable {
 
     let item: DevArtifact
     let retention: Retention
-    let roots: [String]
+    let roots: DevRoots
     let reference: String?
     let proof: Proof
     let space: Space
 
-    init(item: DevArtifact, retention: Retention, roots: [String], reference: String?, proof: Proof) {
+    init(item: DevArtifact, retention: Retention, roots: DevRoots, reference: String?, proof: Proof) {
         self.item = item
         self.retention = retention
         self.roots = roots
@@ -41,7 +41,6 @@ struct DevVerifier {
     let disk: DeveloperDisk
     let retention: Retention
     let now: Date
-    var extraRoots: [String] = []
     var docker: ([String]) throws -> [DockerRecord] = { _ in throw ReviewBlock.unsupported }
     var manager: (DevArtifact, DeveloperDisk) throws -> String = managerPath
     var inactive: (String) throws -> Void = checkIdle
@@ -84,7 +83,7 @@ struct DevVerifier {
     }
 
     func checkFolder(_ item: DevArtifact) throws {
-        guard DevRoots.permitted(item.path, kind: item.kind, extraRoots: extraRoots),
+        guard disk.roots.permitted(item.path, kind: item.kind),
               let info = disk.metadata(item.path), info.st_mode & S_IFMT == S_IFDIR,
               info.st_ino == item.inode, info.st_dev == item.device, !DeveloperDisk.protected(info)
         else { throw ReviewBlock.changed }
@@ -92,6 +91,7 @@ struct DevVerifier {
 
     func verify(_ item: DevArtifact, reference: String? = nil) throws -> DevPlan {
         try Task.checkCancellation()
+        if let reference, disk.roots.skips(reference, includingChildren: true) { throw ReviewBlock.unsafe }
         guard item.blocked == nil else { throw ReviewBlock.notVerified }
         guard item.protection(at: now, retention: retention) == nil else { throw ReviewBlock.recent }
         let proof: DevPlan.Proof
@@ -129,7 +129,7 @@ struct DevVerifier {
                 } else { proof = .folder(copy) }
             }
         }
-        return DevPlan(item: item, retention: retention, roots: extraRoots, reference: reference, proof: proof)
+        return DevPlan(item: item, retention: retention, roots: disk.roots, reference: reference, proof: proof)
     }
 
     static func peers(for item: DevArtifact, in candidates: [DevArtifact]) -> [DevArtifact] {
@@ -190,7 +190,7 @@ enum DevCleanup {
             return execute(plans[0], acknowledged: acknowledged, verifier: verifier,
                            trash: trash, native: native, progress: progress)
         }
-        guard acknowledged, DevBatchReview.canConfirm(plans, retention: verifier.retention, roots: verifier.extraRoots)
+        guard acknowledged, DevBatchReview.canConfirm(plans, retention: verifier.retention, roots: verifier.disk.roots)
         else { return DevOutcome(block: .notVerified) }
         var result = DevOutcome()
         var remaining = plans[...]
@@ -229,7 +229,7 @@ enum DevCleanup {
                         progress: (Int) -> Void = { _ in }) -> DevOutcome {
         var result = DevOutcome()
         do {
-            guard acknowledged, plan.retention == verifier.retention, plan.roots == verifier.extraRoots
+            guard acknowledged, plan.retention == verifier.retention, plan.roots == verifier.disk.roots
             else { throw ReviewBlock.notVerified }
             let checked = try verifier.verify(plan.item, reference: plan.reference)
             guard checked == plan else { throw ReviewBlock.changed }

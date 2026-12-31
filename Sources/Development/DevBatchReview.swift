@@ -58,7 +58,7 @@ struct DevBatchReview: Sendable {
         space = space + plan.space
     }
 
-    static func canConfirm(_ plans: [DevPlan], retention: Retention, roots: [String]) -> Bool {
+    static func canConfirm(_ plans: [DevPlan], retention: Retention, roots: DevRoots) -> Bool {
         guard !plans.isEmpty else { return false }
         var review = Self()
         for plan in plans {
@@ -161,7 +161,7 @@ extension DevVerifier {
                     result.keep(item, ReviewBlock.noCache.message)
                     continue
                 }
-                result.include(DevPlan(item: item, retention: retention, roots: extraRoots, reference: nil,
+                result.include(DevPlan(item: item, retention: retention, roots: disk.roots, reference: nil,
                                        proof: .files(matches.sorted { $0.path < $1.path })))
             }
         } catch is CancellationError { throw CancellationError() }

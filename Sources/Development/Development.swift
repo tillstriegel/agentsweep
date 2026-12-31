@@ -50,7 +50,29 @@ enum DevKind: String, CaseIterable, Sendable {
     }
 }
 
-enum DevRoots {
+struct DevRoots: Sendable, Equatable {
+    let added: [String]
+    let skipped: [String]
+    private let skippedPaths: [String]
+
+    init(added: [String] = [], skipped: [String] = []) {
+        self.added = added.filter(Self.validExtraRoot)
+        self.skipped = skipped.filter(Rule.validPath)
+        skippedPaths = self.skipped.map { $0.lowercased() }
+    }
+
+    // Discovery can visit a parent to find siblings. Checking a whole tree must
+    // stop if even one of its descendants is on the skip list.
+    func skips(_ path: String, includingChildren: Bool = false) -> Bool {
+        guard !skippedPaths.isEmpty else { return false }
+        let name = path.lowercased()
+        return skippedPaths.contains {
+            Self.contains($0, name) || (includingChildren && Self.contains(name, $0))
+        }
+    }
+
+    var projectsToScan: [String] { Self.projects + added }
+
     static let browsers = ["Library/Caches/ms-playwright", ".cache/ms-playwright"]
     static let environments = [".hermes/environments", ".local/share/virtualenvs", ".virtualenvs",
                                "Library/Caches/pypoetry/virtualenvs"]
@@ -118,19 +140,19 @@ enum DevRoots {
         return !excludedFolders.contains(lower) && !packages.contains((lower as NSString).pathExtension)
     }
 
-    static func permitted(_ path: String, kind: DevKind, extraRoots: [String]) -> Bool {
-        guard Rule.validPath(path) else { return false }
-        if let known = stores[path] { return kind == known }
+    func permitted(_ path: String, kind: DevKind) -> Bool {
+        guard Rule.validPath(path), !skips(path, includingChildren: true) else { return false }
+        if let known = Self.stores[path] { return kind == known }
         let name = (path as NSString).lastPathComponent
         let parent = (path as NSString).deletingLastPathComponent
-        if kind == .playwright { return browsers.contains(parent) && browserInstall(name) }
+        if kind == .playwright { return Self.browsers.contains(parent) && Self.browserInstall(name) }
         let validName = name == kind.projectName || (kind == .gradle && name == ".gradle")
-            || (kind == .environment && (environmentName(name) || (environments.contains(parent) && projectFolder(name))))
+            || (kind == .environment && (Self.environmentName(name) || (Self.environments.contains(parent) && Self.projectFolder(name))))
         guard validName else { return false }
-        return (projects + extraRoots.filter(validExtraRoot)).contains { root in
-            guard contains(root, path), root != path else { return false }
+        return projectsToScan.contains { root in
+            guard Self.contains(root, path), root != path else { return false }
             let components = path.dropFirst(root.count + 1).split(separator: "/").dropLast()
-            return components.count <= 16 && components.allSatisfy { projectFolder(String($0)) }
+            return components.count <= 16 && components.allSatisfy { Self.projectFolder(String($0)) }
         }
     }
 

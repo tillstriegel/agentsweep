@@ -9,7 +9,7 @@ final class DevScanner {
 
     init(disk: DeveloperDisk) { self.disk = disk }
 
-    func scan(extraRoots: [String] = [], at date: Date = Date(), docker: (() throws -> [DockerRecord])? = nil,
+    func scan(at date: Date = Date(), docker: (() throws -> [DockerRecord])? = nil,
               progress: (String, Int) -> Void = { _, _ in }) throws -> DevInventory {
         result = DevInventory(date: date)
         seenFolders = []
@@ -39,8 +39,7 @@ final class DevScanner {
             } catch is CancellationError { throw CancellationError() }
             catch { result.incomplete += 1 }
         }
-        let roots = DevRoots.projects + extraRoots.filter(DevRoots.validExtraRoot)
-        for root in Set(roots).sorted() {
+        for root in Set(disk.roots.projectsToScan).sorted() {
             try Task.checkCancellation()
             guard disk.metadata(root) != nil else { continue }
             progress(root, result.items.count)
@@ -68,6 +67,7 @@ final class DevScanner {
             try Task.checkCancellation()
             guard !seenFolders.contains(inode), Rule.validPath(name) else { continue }
             let path = folder + "/" + name
+            guard !disk.roots.skips(path) else { continue }
             var kind = DevRoots.kind(name: name, parentNames: names)
             if kind == .environment || (DevRoots.environments.contains(folder) && DevRoots.projectFolder(name)) {
                 if disk.metadata(path + "/pyvenv.cfg") != nil { kind = .environment }
@@ -83,7 +83,8 @@ final class DevScanner {
     }
 
     private func measure(_ path: String, kind: DevKind, inputs: Set<String>?) throws {
-        guard let root = disk.metadata(path), root.st_mode & S_IFMT == S_IFDIR,
+        guard !disk.roots.skips(path, includingChildren: true),
+              let root = disk.metadata(path), root.st_mode & S_IFMT == S_IFDIR,
               seenFolders.insert(root.st_ino).inserted else { return }
         var usage = Space()
         var latest = DeveloperDisk.modified(root)

@@ -103,10 +103,27 @@ struct MenuSmoke {
             try await click(22, 23)
             guard case .development = model.screen else { print("FAIL  Return from settings"); exit(1) }
             print("PASS  Settings uses an explicit update action and returns to Development")
+            try await click(66, content.bounds.height - 69)
+            guard case .folders = dev.page else { print("FAIL  Missing scan folders"); exit(1) }
+            dev.chooseFolder = { _ in "Development/client-work" }
+            try await click(54, content.bounds.height - 34)
+            guard dev.roots.skipped == ["Development/client-work"], dev.inventory == nil,
+                  dev.groups.isEmpty, dev.selected.isEmpty, dev.scanStatus == nil else {
+                print("FAIL  Skip invalidates old results before a new scan"); exit(1)
+            }
+            dev.chooseFolder = { _ in "Development/Client-Work/child" }
+            dev.updateRoots()
+            precondition(dev.roots.added.isEmpty && dev.message != nil)
+            try await click(372, 191)
+            precondition(dev.roots.skipped.isEmpty && dev.message == nil)
+            dev.chooseFolder = { _ in nil }
+            try await click(22, 23)
+            guard case .overview = dev.page, dev.scanStatus != nil, dev.queuedReview == nil else {
+                print("FAIL  Return from folder changes must start a scan without cleanup"); exit(1)
+            }
+            print("PASS  Skip a folder, reject nested changes, undo the skip and request one new scan")
             let mixed = Preview.mixedReview(sample)
             dev.sampleReview = mixed
-            dev.previewScan()
-            try await Task.sleep(for: .milliseconds(260))
             try await click(189, content.bounds.height - 34)
             precondition(dev.queuedReview == model.retention && dev.selected.isEmpty)
             try await click(189, content.bounds.height - 34)

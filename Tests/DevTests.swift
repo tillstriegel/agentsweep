@@ -20,7 +20,7 @@ private struct Fixture {
 
     func disk() throws -> DeveloperDisk { try DeveloperDisk(home: home) }
     func inventory(_ roots: [String] = []) throws -> DevInventory {
-        try DevScanner(disk: disk()).scan(extraRoots: roots, at: now)
+        try DevScanner(disk: DeveloperDisk(home: home, roots: DevRoots(added: roots))).scan(at: now)
     }
 
     func verifier() throws -> DevVerifier {
@@ -45,6 +45,7 @@ struct DevTests {
 
     static func main() throws {
         try discovery()
+        try skippedFolders()
         try projects()
         try changed()
         try git()
@@ -81,15 +82,15 @@ struct DevTests {
             if folder != "__pycache__" { try f.put("Development/" + folder + path + "/file") }
             try f.put(extra + path + "/file")
             check(!DevRoots.validExtraRoot(extra + "/demo"), "Protected parent in a custom root: \(extra)")
-            check(!DevRoots.permitted(extra + path, kind: .dist, extraRoots: [extra]), "Reject saved roots under \(folder)")
-            check(!DevRoots.permitted("Development/" + folder + path, kind: .dist, extraRoots: []),
+            check(!DevRoots(added: [extra]).permitted(extra + path, kind: .dist), "Reject saved roots under \(folder)")
+            check(!DevRoots().permitted("Development/" + folder + path, kind: .dist),
                   "Reject nested output under \(folder)")
         }
         try f.put(".hermes/environments/Backups/pyvenv.cfg")
-        check(!DevRoots.permitted(".hermes/environments/Backups", kind: .environment, extraRoots: []),
+        check(!DevRoots().permitted(".hermes/environments/Backups", kind: .environment),
               "An environment home must still respect protected folders")
         check(DevRoots.validExtraRoot("More/BackupsApp") &&
-              DevRoots.permitted("Development/catalogs/dist", kind: .dist, extraRoots: []),
+              DevRoots().permitted("Development/catalogs/dist", kind: .dist),
               "Compare complete paths, not parts of a project name")
         try f.put("Development/main/.env")
         try f.put("Elsewhere/root/dist/file")
@@ -133,6 +134,44 @@ struct DevTests {
         try f.put(folder + "/node_modules/left/package.json", #"{"name":"left","version":"1.0.0"}"#)
         try f.put(folder + "/node_modules/left/index.js", "export const test = true")
         try f.link(folder + "/node_modules/.bin/left", "../left/index.js")
+    }
+
+    private static func skippedFolders() throws {
+        let f = Fixture()
+        let project = "Development/Private"
+        let copy = "Code/Rebuild"
+        let sibling = project + "Tools"
+        for folder in [project, copy, sibling, "Elsewhere/Client", "Elsewhere/Public"] { try node(f, folder) }
+        try f.put(".cache/pip/separate/files/wheel")
+        let target = project + "/node_modules"
+        let reference = copy + "/node_modules"
+        let scanned = try f.inventory().items
+        let original = scanned.first { $0.path == target }!
+        let verified = try f.verifier().verify(original, reference: reference)
+
+        let roots = DevRoots(added: ["Elsewhere", "Elsewhere/Client", project],
+                             skipped: ["development/PRIVATE", "Elsewhere/Client", ".cache/pip/separate"])
+        let disk = try DeveloperDisk(home: f.home, roots: roots)
+        let report = try DevScanner(disk: disk).scan(at: f.now)
+        check(Set(report.items.map(\.path)) == [reference, sibling + "/node_modules", "Elsewhere/Public/node_modules"],
+              "Skip nested roots and containing stores, keep siblings with the same prefix")
+        check(report.incomplete == 0, "A skipped project is not a scan error")
+        check(disk.metadata(project + "/package.json") == nil, "No metadata inside a skipped project")
+        blocked { _ = try disk.read(project + "/package.json") }
+        blocked { try disk.walk(".cache/pip") { _, _ in fatalError("Overlapping store read") } }
+        let restricted = DevVerifier(disk: disk, retention: Retention(), now: f.now, inactive: { _ in })
+        blocked { _ = try restricted.verify(original, reference: reference) }
+        let otherSide = scanned.first { $0.path == reference }!
+        blocked { _ = try restricted.verify(otherSide, reference: target) }
+        let stale = DevCleanup.execute(verified, acknowledged: true, verifier: restricted,
+                                       trash: { _ in fatalError() }, native: { _ in fatalError() })
+        check(stale.block == .notVerified, "A changed folder list invalidates earlier consent")
+        let inside = DevRoots(skipped: [target + "/left"])
+        check(!inside.permitted(target, kind: .node), "An excluded package protects the whole directory")
+        let nested = try DeveloperDisk(home: f.home, roots: inside)
+        let itemPaths = try DevScanner(disk: nested).scan(at: f.now).items.map(\.path)
+        check(!itemPaths.contains(target) && itemPaths.contains(reference), "Do not measure around a skipped folder")
+        print("PASS  Skipped folders stay out of scans, source reads, recovery copies and earlier cleanup plans")
     }
 
     private static func projects() throws {
@@ -189,7 +228,7 @@ struct DevTests {
         check(resumed.plans == [plan] && resumed.checked == 2 && resumed.kept.first?.reason == ReviewBlock.recovery.message,
               "Resuming a review preserves the original recovery copy and skips completed checks")
         let otherSide = try verifier.findMatch(pair.first { $0 != item }!, in: scan.items)
-        check(!DevBatchReview.canConfirm([plan, otherSide], retention: Retention(), roots: []),
+        check(!DevBatchReview.canConfirm([plan, otherSide], retention: Retention(), roots: DevRoots()),
               "Never authorize both sides of a match")
         let conflict = DevCleanup.execute([plan, otherSide], acknowledged: true, verifier: verifier,
                                           trash: { _ in fatalError() }, native: { _ in fatalError() })
@@ -405,7 +444,7 @@ struct DevTests {
         let cacheItem = inventory.items.first { $0.kind == .npm }!
         try f.put("Mirrors/" + cache, archive)
         let archivePlan = try verifier.verify(cacheItem, reference: "Mirrors/" + cacheItem.path)
-        check(!DevBatchReview.canConfirm([plan, archivePlan], retention: Retention(), roots: []),
+        check(!DevBatchReview.canConfirm([plan, archivePlan], retention: Retention(), roots: DevRoots()),
               "Keep the archives needed for recovery")
         try f.put(modules + "/left/notes.txt", "local edits")
         let changed = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
@@ -473,10 +512,10 @@ struct DevTests {
         let continued = verifier.review(inventory.items, in: inventory.items, continuing: started)
         check(continued.checked == review.checked && continued.plans == review.plans && continued.space == review.space,
               "Continue pending checks without duplicating verified or kept locations")
-        check(DevBatchReview.canConfirm(review.plans, retention: Retention(), roots: []), "Accept mixed checks")
-        check(!DevBatchReview.canConfirm(review.plans, retention: Retention(days: 14), roots: []), "Recheck the age limit")
-        check(!DevBatchReview.canConfirm(review.plans, retention: Retention(), roots: ["Extras"]), "Recheck scan folders")
-        check(!DevBatchReview.canConfirm(review.plans + review.plans, retention: Retention(), roots: []), "No duplicates")
+        check(DevBatchReview.canConfirm(review.plans, retention: Retention(), roots: DevRoots()), "Accept mixed checks")
+        check(!DevBatchReview.canConfirm(review.plans, retention: Retention(days: 14), roots: DevRoots()), "Recheck the age limit")
+        check(!DevBatchReview.canConfirm(review.plans, retention: Retention(), roots: DevRoots(added: ["Extras"])), "Recheck scan folders")
+        check(!DevBatchReview.canConfirm(review.plans + review.plans, retention: Retention(), roots: DevRoots()), "No duplicates")
         let plan = review.plans.first { $0.item.kind == .next }!
         var calls: [String] = []
         let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
@@ -523,7 +562,7 @@ struct DevTests {
         var verifier = try f.verifier()
         verifier.docker = { args in check(args == filters, "Preview exact filter"); return [record] }
         let plan = try verifier.verify(record.artifact)
-        check(!DevBatchReview.canConfirm([plan], retention: retention, roots: []), "No irreversible batch operation")
+        check(!DevBatchReview.canConfirm([plan], retention: retention, roots: DevRoots()), "No irreversible batch operation")
         var calls = 0
         let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
                                         trash: { _ in fatalError() }, native: { _ in calls += 1 })

@@ -66,7 +66,7 @@ struct Preview {
         let item = inventory.items[0]
         let rebuild = Rebuild(reference: "Code/atlas-clean/node_modules", instruction: "npm ci",
                               stamp: Data(), space: item.space)
-        return DevPlan(item: item, retention: Retention(), roots: [], reference: rebuild.reference, proof: .folder(rebuild))
+        return DevPlan(item: item, retention: Retention(), roots: DevRoots(), reference: rebuild.reference, proof: .folder(rebuild))
     }
 
     static func mixedReview(_ inventory: DevInventory) -> DevBatchReview {
@@ -106,7 +106,7 @@ struct Preview {
                                         modifiedSeconds: 1_755_648_100, modifiedNanos: 0, changedSeconds: 0, changedNanos: 0)
                 return VerifiedFile(path: item.path + "/" + prefix + String(number) + suffix, fingerprint: stamp, evidence: Data())
             }
-            result.include(DevPlan(item: item, retention: Retention(), roots: [], reference: nil, proof: .files(files)))
+            result.include(DevPlan(item: item, retention: Retention(), roots: DevRoots(), reference: nil, proof: .files(files)))
         }
         return result
     }
@@ -122,7 +122,7 @@ struct Preview {
             }
             let item = DevArtifact(path: folder, kind: .bytecode, space: Space(bytes: Int64(count) * stamp.bytes, count: count),
                                    latest: stamp.modified, device: 1, inode: ino_t(index + 1), blocked: nil)
-            return DevPlan(item: item, retention: Retention(), roots: [], reference: nil, proof: .files(files))
+            return DevPlan(item: item, retention: Retention(), roots: DevRoots(), reference: nil, proof: .files(files))
         }
     }
 
@@ -286,13 +286,20 @@ struct Preview {
             try render("sdk")
             let uv = sample.items.first { $0.kind == .uv }!
             let copy = Rebuild(reference: "Code/rebuilt-cache/uv", instruction: "uv", stamp: Data(), space: uv.space)
-            dev.preview(DevPlan(item: uv, retention: Retention(), roots: [], reference: copy.reference,
+            dev.preview(DevPlan(item: uv, retention: Retention(), roots: DevRoots(), reference: copy.reference,
                                 proof: .manager(copy, executable: "simulated")))
             dev.showConfirmation()
             try render("prune")
             dev.close()
             dev.page = .folders
             try render("folders")
+            dev.chooseFolder = { _ in "Development/client-work" }
+            dev.updateRoots(skipping: true)
+            try render("skipped")
+            try render("skipped-small", height: 360)
+            dev.updateRoots(skipping: true, removing: "Development/client-work")
+            dev.display(overview)
+            try render("folders-restored")
             dev.close()
             model.showActivity()
             try render("activity")

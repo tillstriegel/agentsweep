@@ -89,7 +89,10 @@ struct DevView: View {
             Hairline()
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Button { dev.page = .folders } label: { Label("Scan folders", systemImage: "folder") }
+                    Button { dev.message = nil; dev.page = .folders } label: {
+                        Label(dev.roots.skipped.isEmpty ? "Scan folders" : "Scan folders · \(dev.roots.skipped.count) skipped",
+                              systemImage: "folder")
+                    }
                         .buttonStyle(.plain).foregroundStyle(Theme.teal)
                         .disabled(dev.scanStatus != nil)
                     Spacer()
@@ -240,24 +243,15 @@ private struct DevFolders: View {
     var body: some View {
         @Bindable var dev = model.development
         VStack(spacing: 0) {
-            PageHeader("Scan folders", back: { dev.message = nil; dev.page = .overview })
+            PageHeader("Scan folders", back: dev.leaveFolders)
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
                     Toggle("Repeat with agent scans", isOn: $dev.autoScan).toggleStyle(.switch).controlSize(.small)
-                    Text("AgentSweep checks project folders up to 16 levels deep. It skips symbolic links, hidden projects and external volumes.").hint()
-                    if !dev.roots.isEmpty {
-                        SectionLabel("Added folders")
-                        ForEach(dev.roots, id: \.self) { root in
-                            HStack {
-                                Text("~/" + root).lineLimit(2).truncationMode(.middle)
-                                Spacer()
-                                IconButton(symbol: "minus.circle", label: "Stop scanning this folder") {
-                                    dev.updateRoots(removing: root)
-                                }.disabled(dev.scanStatus != nil)
-                            }
-                        }
-                    }
+                    Text("Skip a folder to keep it and its contents out of Development scans and cleanup. This does not change the Agents tab.").hint()
+                    folders(dev.roots.skipped, skipping: true)
+                    folders(dev.roots.added, skipping: false)
                     SectionLabel("Project locations")
+                    Text("Searches up to 16 levels deep. Skips symbolic links, hidden projects and external volumes.").hint()
                     Text(DevRoots.projects.map { "~/" + $0 }.joined(separator: "\n"))
                         .font(.system(size: 12, design: .monospaced)).textSelection(.enabled).lineSpacing(4)
                     SectionLabel("Shared tools")
@@ -270,8 +264,28 @@ private struct DevFolders: View {
             }
             Hairline()
             if let message = dev.message { Text(message).hint().padding(.horizontal, 17).padding(.top, 10) }
-            PrimaryAction(title: "Add project folder", symbol: "folder.badge.plus") { dev.updateRoots() }
-                .disabled(dev.scanStatus != nil).padding(16)
+            HStack(spacing: 18) {
+                Button { dev.updateRoots(skipping: true) } label: {
+                    Label("Skip folder…", systemImage: "eye.slash")
+                }.buttonStyle(.plain).foregroundStyle(Theme.teal)
+                PrimaryAction(title: "Add project folder", symbol: "folder.badge.plus") { dev.updateRoots() }
+            }.disabled(dev.scanStatus != nil).padding(16)
+        }
+    }
+
+    @ViewBuilder private func folders(_ paths: [String], skipping: Bool) -> some View {
+        if !paths.isEmpty {
+            SectionLabel(skipping ? "Skipped folders" : "Added folders")
+            ForEach(paths, id: \.self) { root in
+                HStack {
+                    Text("~/" + root).lineLimit(2).truncationMode(.middle).help("~/" + root)
+                    Spacer()
+                    IconButton(symbol: skipping ? "arrow.uturn.backward.circle" : "minus.circle",
+                               label: skipping ? "Remove ~/\(root) from the skip list" : "Stop scanning ~/\(root)") {
+                        model.development.updateRoots(skipping: skipping, removing: root)
+                    }
+                }
+            }
         }
     }
 }

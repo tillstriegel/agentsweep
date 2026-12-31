@@ -42,6 +42,12 @@ Closing a review or changing its age locks history again. Changing the age does 
 
 Some folders still require a matching local copy. AgentSweep checks up to 12 possible matches per location. You can also open a location and select **Choose a separate rebuild…**. Choose the corresponding output directory from an independent clean build, such as a second project's `node_modules`. Keep that copy until you have checked your rebuilt project.
 
+### Skip a project or cache
+
+Open **Development → Scan folders → Skip folder…** and choose a local folder under your home folder. AgentSweep saves the path on your Mac. Go back to scan with the new list. The folder and its contents cannot qualify for Development cleanup or serve as a recovery copy. If you skip a folder inside a dependency tree or shared cache, AgentSweep skips that entire tree or cache.
+
+Use the return arrow next to an entry to include it again. Adding and removing entries changes only the Development scan settings. The Agents tab still measures its own known paths.
+
 ### What qualifies
 
 | Type | Required evidence |

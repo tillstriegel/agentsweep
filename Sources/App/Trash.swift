@@ -17,8 +17,8 @@ extension Trash {
     static func development(_ plans: [DevPlan], acknowledged: Bool,
                             progress: @Sendable (Int) -> Void) -> DevOutcome {
         guard let plan = plans.first else { return DevOutcome(block: .notVerified) }
-        guard let disk = try? DeveloperDisk() else { return DevOutcome(block: .notLocal) }
-        let verifier = DevVerifier(disk: disk, retention: plan.retention, now: Date(), extraRoots: plan.roots,
+        guard let disk = try? DeveloperDisk(roots: plan.roots) else { return DevOutcome(block: .notLocal) }
+        let verifier = DevVerifier(disk: disk, retention: plan.retention, now: Date(),
                                    docker: { try DockerQuery(home: disk.home).records(filters: $0) })
         return DevCleanup.execute(plans, acknowledged: acknowledged, verifier: verifier, trash: { path in
             try autoreleasepool {

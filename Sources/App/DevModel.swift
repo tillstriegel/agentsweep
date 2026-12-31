@@ -36,12 +36,12 @@ final class DevModel {
     private var reviewRetention: Retention?
     private var reviewItems: [DevArtifact] = []
     var selected = Set<String>()
-    private(set) var roots: [String]
+    private(set) var roots: DevRoots
     var autoScan: Bool {
         didSet { defaults?.set(autoScan, forKey: "devAutoScan") }
     }
 
-    @ObservationIgnored var chooseFolder: (String) -> URL? = { _ in nil }
+    @ObservationIgnored var chooseFolder: (String) throws -> String? = { _ in nil }
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var number = 0
     @ObservationIgnored private let defaults: UserDefaults?
@@ -49,7 +49,8 @@ final class DevModel {
 
     init(defaults: UserDefaults?) {
         self.defaults = defaults
-        roots = (defaults?.stringArray(forKey: "devRoots") ?? []).filter(DevRoots.validExtraRoot)
+        roots = DevRoots(added: defaults?.stringArray(forKey: "devRoots") ?? [],
+                         skipped: defaults?.stringArray(forKey: "devSkipped") ?? [])
         autoScan = defaults?.bool(forKey: "devAutoScan") ?? false
     }
 
@@ -62,19 +63,20 @@ final class DevModel {
     }
 
     func scan() {
-        guard task == nil, !executing, plan == nil, case .overview = page else { return }
+        guard task == nil, scanStatus == nil, plan == nil, case .overview = page else { return }
         clearReview()
         lastAttempt = Date()
         count = 0
         message = nil
         scanStatus = "Checking local storage…"
         number += 1
+        #if !DEV_PREVIEW
         let current = number
         let roots = roots
         task = Task.detached(priority: .utility) { [self] in
             do {
-                let disk = try DeveloperDisk()
-                let result = try DevScanner(disk: disk).scan(extraRoots: roots, docker: {
+                let disk = try DeveloperDisk(roots: roots)
+                let result = try DevScanner(disk: disk).scan(docker: {
                     try DockerQuery(home: disk.home).records()
                 }) { label, count in
                     Task { @MainActor in
@@ -86,6 +88,7 @@ final class DevModel {
                 await finish(result, number: current)
             } catch { await finish(nil, number: current) }
         }
+        #endif
     }
 
     private func finish(_ result: DevInventory?, number: Int) {
@@ -150,27 +153,57 @@ final class DevModel {
         }
     }
 
-    func updateRoots(removing: String? = nil) {
-        guard task == nil, plan == nil else { return }
-        if let removing { roots.removeAll { $0 == removing } }
-        else {
-            guard let url = chooseFolder("Add a project folder") else { return }
-            guard let root = try? DeveloperDisk().relative(url), DevRoots.validExtraRoot(root) else {
-                message = "Choose a local project in your home folder. Avoid hidden folders, app bundles, libraries, dependencies and history."
-                return
-            }
-            guard !(DevRoots.projects + roots).contains(where: { DevRoots.contains($0, root) }) else {
-                message = "That folder is already in scope."
-                return
-            }
-            roots.append(root)
+    func updateRoots(skipping: Bool = false, removing: String? = nil) {
+        guard task == nil, scanStatus == nil, plan == nil else { return }
+        switch page {
+        case .overview, .folders: break
+        default: return
         }
-        defaults?.set(roots, forKey: "devRoots")
+        var added = roots.added
+        var skipped = roots.skipped
+        if let removing {
+            if skipping { skipped.removeAll { $0 == removing } }
+            else { added.removeAll { $0 == removing } }
+        } else {
+            let root: String
+            do {
+                guard let path = try chooseFolder(skipping ? "Skip a folder in Development" : "Add a project folder") else { return }
+                root = path
+            } catch {
+                message = ReviewBlock.notLocal.message
+                return
+            }
+            guard !roots.skips(root) else {
+                message = "This folder is already on the skip list or inside a skipped folder."
+                return
+            }
+            if skipping {
+                skipped.append(root)
+            } else {
+                guard DevRoots.validExtraRoot(root) else {
+                    message = "Choose a local project outside hidden folders, app bundles, libraries, dependencies and history."
+                    return
+                }
+                guard !roots.projectsToScan.contains(where: { DevRoots.contains($0.lowercased(), root.lowercased()) }) else {
+                    message = "That folder is already in scope."
+                    return
+                }
+                added.append(root)
+            }
+        }
+        roots = DevRoots(added: added, skipped: skipped)
+        defaults?.set(roots.added, forKey: "devRoots")
+        defaults?.set(roots.skipped, forKey: "devSkipped")
+        clearReview()
         inventory = nil
         groups = []
+        if case .overview = page { scan() }
+    }
+
+    func leaveFolders() {
         message = nil
         page = .overview
-        scan()
+        if inventory == nil { scan() }
     }
 
     func openGroup(_ kind: DevKind) {
@@ -205,11 +238,14 @@ final class DevModel {
     func compare(_ item: DevArtifact, retention: Retention, pick: Bool = false) {
         guard task == nil, let inventory, case .detail(let selected) = page, selected == item,
               item.protection(at: Date(), retention: retention) == nil else { return }
+        #if DEV_PREVIEW
+        message = ReviewBlock.notVerified.message
+        #else
         var chosen: String?
         if pick {
-            guard let folder = chooseFolder("Choose an independent rebuild") else { return }
-            do { chosen = try DeveloperDisk().relative(folder) }
+            do { chosen = try chooseFolder("Choose an independent rebuild") }
             catch { message = ReviewBlock.notLocal.message; return }
+            guard chosen != nil else { return }
         }
         message = nil
         plan = nil
@@ -221,8 +257,8 @@ final class DevModel {
         let roots = roots
         task = Task.detached(priority: .userInitiated) { [self] in
             do {
-                let disk = try DeveloperDisk()
-                let verifier = DevVerifier(disk: disk, retention: retention, now: Date(), extraRoots: roots,
+                let disk = try DeveloperDisk(roots: roots)
+                let verifier = DevVerifier(disk: disk, retention: retention, now: Date(),
                                            docker: { try DockerQuery(home: disk.home).records(filters: $0) })
                 let verified: DevPlan
                 if let reference { verified = try verifier.verify(item, reference: reference) }
@@ -233,6 +269,7 @@ final class DevModel {
                 await finishCheck(nil, message: reason.message, number: current)
             }
         }
+        #endif
     }
 
     private func finishCheck(_ verified: DevPlan?, message: String?, number: Int) {
@@ -273,27 +310,24 @@ final class DevModel {
             completed = 0
             batchCount = items.count
         }
-        let previous = results
         page = .batch(kind)
         check = .batch
         acknowledged = false
         number += 1
         let current = number
         #if DEV_PREVIEW
-        if let sampleReview {
-            finishBatch(sampleReview, number: current)
-            return
-        }
-        #endif
+        if let sampleReview { finishBatch(sampleReview, number: current) }
+        #else
+        let previous = results
         let roots = roots
         task = Task.detached(priority: .utility) { [self] in
-            guard let disk = try? DeveloperDisk() else {
+            guard let disk = try? DeveloperDisk(roots: roots) else {
                 var result = DevBatchReview()
                 for item in items { result.keep(item, ReviewBlock.notLocal.message) }
                 await finishBatch(result, number: current)
                 return
             }
-            let verifier = DevVerifier(disk: disk, retention: retention, now: Date(), extraRoots: roots)
+            let verifier = DevVerifier(disk: disk, retention: retention, now: Date())
             let result = verifier.review(items, in: inventory.items, continuing: previous) { snapshot, type in
                 Task { @MainActor in
                     guard number == current, checking, snapshot.checked >= completed else { return }
@@ -303,6 +337,7 @@ final class DevModel {
             }
             await finishBatch(result, number: current)
         }
+        #endif
     }
 
     func pauseBatchCheck() {

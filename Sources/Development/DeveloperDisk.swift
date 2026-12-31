@@ -6,9 +6,11 @@ import CryptoKit
 struct DeveloperDisk: Sendable {
     let home: String
     let device: dev_t
+    let roots: DevRoots
 
-    init(home: String = FileManager.default.homeDirectoryForCurrentUser.path) throws {
+    init(home: String = FileManager.default.homeDirectoryForCurrentUser.path, roots: DevRoots = DevRoots()) throws {
         self.home = home
+        self.roots = roots
         let fd = open(home, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard fd >= 0 else { throw ReviewBlock.notLocal }
         defer { close(fd) }
@@ -30,7 +32,7 @@ struct DeveloperDisk: Sendable {
 
     @discardableResult
     func directory(_ path: String, visit: ((String, stat) throws -> Void)? = nil) throws -> stat {
-        guard Rule.validPath(path) else { throw ReviewBlock.unsafe }
+        guard Rule.validPath(path), !roots.skips(path) else { throw ReviewBlock.unsafe }
         let fd = open(home + "/" + path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
         guard fd >= 0 else { throw errno == ENOENT ? ReviewBlock.unavailable : ReviewBlock.notLocal }
         defer { close(fd) }
@@ -53,7 +55,7 @@ struct DeveloperDisk: Sendable {
     }
 
     func metadata(_ path: String) -> stat? {
-        guard Rule.validPath(path) else { return nil }
+        guard Rule.validPath(path), !roots.skips(path) else { return nil }
         let fd = open(home + "/" + path, O_EVTONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
@@ -109,7 +111,8 @@ struct DeveloperDisk: Sendable {
 
     // The visitor sees links as entries. It never descends into them.
     func walk(_ path: String, depth: Int = 0, visit: (String, stat) throws -> Void) throws {
-        guard depth < 80, depth != 0 || Rule.validPath(path) else { throw ReviewBlock.unsafe }
+        guard depth < 80, depth != 0 || (Rule.validPath(path) && !roots.skips(path, includingChildren: true))
+        else { throw ReviewBlock.unsafe }
         let fd = open(home + "/" + path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
         guard fd >= 0 else { throw ReviewBlock.unavailable }
         defer { close(fd) }
