@@ -74,12 +74,17 @@ extension DevVerifier {
     // All checks are read-only. Report why a location did not qualify instead of
     // silently dropping errors. Never run package managers or Docker in a batch.
     func review(_ items: [DevArtifact], in inventory: [DevArtifact],
+                continuing previous: DevBatchReview = DevBatchReview(),
                 progress: (DevBatchReview, DevKind) -> Void = { _, _ in }) -> DevBatchReview {
-        var result = DevBatchReview()
+        // Resume with the recovery paths as well as the visible rows. A later
+        // check must not offer a copy that an earlier result needs.
+        var result = previous
+        let finished = Set(previous.plans.map(\.item.id) + previous.kept.map(\.id))
         let byKind = Dictionary(grouping: inventory, by: \.kind)
         var pending: [DevKind: [DevArtifact]] = [:]
         for item in items {
             if Task.isCancelled { return result }
+            if finished.contains(item.id) { continue }
             if let reason = item.protection(at: now, retention: retention) {
                 result.keep(item, reason)
             } else if item.kind.isManagerStore || item.kind == .docker {

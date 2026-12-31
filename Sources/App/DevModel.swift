@@ -19,17 +19,21 @@ final class DevModel {
     private(set) var count = 0
     private(set) var inventory: DevInventory?
     private(set) var groups: [DevGroup] = []
-    private(set) var checking = false
+    private enum Check { case item, batch }
+    private var check: Check?
+    var checking: Bool { check != nil }
     private(set) var completed = 0
     private(set) var plan: DevPlan?
-    private(set) var batch: [DevPlan] = []
-    private(set) var kept: [DevKept] = []
+    private var results = DevBatchReview()
+    var batch: [DevPlan] { results.plans }
+    var kept: [DevKept] { results.kept }
     private(set) var checkedKind: DevKind?
-    private(set) var verifiedBytes: Int64 = 0
+    var verifiedBytes: Int64 { results.space.bytes }
     private(set) var batchCount = 0
     private(set) var actionCount = 0
     private(set) var canStopCleanup = false
     private var scope: DevKind?
+    private var reviewRetention: Retention?
     private var reviewItems: [DevArtifact] = []
     var selected = Set<String>()
     private(set) var roots: [String]
@@ -122,7 +126,7 @@ final class DevModel {
         let wasScanning = scanStatus != nil
         scanStatus = nil
         queuedReview = nil
-        checking = false
+        check = nil
         plan = nil
         acknowledged = false
         message = wasScanning ? "Scan stopped." : "Check stopped."
@@ -131,10 +135,12 @@ final class DevModel {
     func close() {
         switch page {
         case .executing, .result: return
-        case .batch where checking:
+        case _ where check == .batch:
             // A long read-only check can finish with the panel closed. Never keep consent.
             selected = []
             acknowledged = false
+            plan = nil
+            page = .batch(scope)
         default:
             if checking { stop() }
             clearReview()
@@ -177,20 +183,19 @@ final class DevModel {
     private func clearReview() {
         plan = nil
         message = nil
-        batch = []
-        kept = []
+        results = DevBatchReview()
+        reviewRetention = nil
         reviewItems = []
         scope = nil
         batchCount = 0
         selected = []
         acknowledged = false
         checkedKind = nil
-        verifiedBytes = 0
     }
 
     func openItem(_ item: DevArtifact) {
         guard !executing else { return }
-        stopBatchCheck()
+        pauseBatchCheck()
         plan = nil
         message = nil
         acknowledged = false
@@ -209,7 +214,7 @@ final class DevModel {
         message = nil
         plan = nil
         acknowledged = false
-        checking = true
+        check = .item
         number += 1
         let current = number
         let reference = chosen
@@ -233,9 +238,14 @@ final class DevModel {
     private func finishCheck(_ verified: DevPlan?, message: String?, number: Int) {
         guard self.number == number else { return }
         task = nil
-        checking = false
+        check = nil
         self.message = message
         plan = verified
+    }
+
+    func canResume(retention: Retention) -> Bool {
+        guard case .batch = page else { return false }
+        return !checking && completed < batchCount && reviewRetention == retention
     }
 
     func beginReview(retention: Retention, visible: [DevArtifact]? = nil, allTypes: Bool = false) {
@@ -255,13 +265,18 @@ final class DevModel {
         default: return
         }
         guard !items.isEmpty else { return }
-        clearReview()
-        scope = kind
-        reviewItems = items
+        if allTypes || !canResume(retention: retention) {
+            clearReview()
+            scope = kind
+            reviewItems = items
+            reviewRetention = retention
+            completed = 0
+            batchCount = items.count
+        }
+        let previous = results
         page = .batch(kind)
-        checking = true
-        completed = 0
-        batchCount = items.count
+        check = .batch
+        acknowledged = false
         number += 1
         let current = number
         #if DEV_PREVIEW
@@ -279,7 +294,7 @@ final class DevModel {
                 return
             }
             let verifier = DevVerifier(disk: disk, retention: retention, now: Date(), extraRoots: roots)
-            let result = verifier.review(items, in: inventory.items) { snapshot, type in
+            let result = verifier.review(items, in: inventory.items, continuing: previous) { snapshot, type in
                 Task { @MainActor in
                     guard number == current, checking, snapshot.checked >= completed else { return }
                     updateBatch(snapshot)
@@ -290,12 +305,12 @@ final class DevModel {
         }
     }
 
-    func stopBatchCheck() {
-        guard case .batch = page, checking else { return }
+    func pauseBatchCheck() {
+        guard case .batch = page, check == .batch else { return }
         task?.cancel()
         number += 1
         task = nil
-        checking = false
+        check = nil
     }
 
     func leaveReview() {
@@ -308,19 +323,18 @@ final class DevModel {
     private func finishBatch(_ result: DevBatchReview, number: Int) {
         guard self.number == number else { return }
         task = nil
-        checking = false
+        check = nil
+        selected.formIntersection(result.plans.map(\.item.id))
         updateBatch(result)
     }
 
     private func updateBatch(_ result: DevBatchReview) {
         completed = result.checked
-        verifiedBytes = result.space.bytes
-        batch = result.plans
-        kept = result.kept
+        results = result
     }
 
     func inspect(_ entry: DevPlan) {
-        stopBatchCheck()
+        guard case .batch = page, batch.contains(entry) else { return }
         plan = entry
         acknowledged = false
         if case .folder = entry.proof { page = .detail(entry.item) }
@@ -330,7 +344,7 @@ final class DevModel {
     func leaveItem(_ item: DevArtifact) {
         if batchCount == 0 { openGroup(item.kind) }
         else {
-            if checking { stop() }
+            if check == .item { stop() }
             plan = nil
             message = nil
             acknowledged = false
@@ -347,7 +361,7 @@ final class DevModel {
 
     func reviewSelection() {
         guard case .batch(let kind) = page, !selectedPlans.isEmpty else { return }
-        stopBatchCheck()
+        pauseBatchCheck()
         acknowledged = false
         page = .batchConfirm(kind)
     }
@@ -423,13 +437,14 @@ final class DevModel {
         clearReview()
         scope = all ? nil : entries.first?.item.kind
         page = .batch(scope)
-        kept = excluded
-        completed = entries.count + excluded.count
-        checking = checkingType != nil
+        for entry in entries { results.include(entry) }
+        for row in excluded { results.keep(row.item, row.reason) }
+        reviewItems = all ? inventory?.items ?? [] : entries.map(\.item) + excluded.map(\.item)
+        reviewRetention = entries.first?.retention ?? Retention()
+        completed = results.checked
+        check = checkingType == nil ? nil : .batch
         checkedKind = checkingType
-        batchCount = checking ? completed + 21 : completed
-        batch = entries
-        verifiedBytes = entries.reduce(0) { $0 + $1.space.bytes }
+        batchCount = checking ? max(reviewItems.count, completed + 1) : completed
     }
     #endif
 }

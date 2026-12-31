@@ -163,6 +163,12 @@ struct DevTests {
         let batch = verifier.review(pair, in: scan.items)
         check(batch.checked == 2 && batch.plans.count == 1 && batch.kept.first?.reason == ReviewBlock.recovery.message,
               "Keep one recovery folder from a matching pair")
+        let paused = verifier.review([item], in: scan.items)
+        var resumedVerifier = verifier
+        resumedVerifier.inactive = { _ in fatalError("Rechecked the first location or offered its recovery copy") }
+        let resumed = resumedVerifier.review(pair, in: scan.items, continuing: paused)
+        check(resumed.plans == [plan] && resumed.checked == 2 && resumed.kept.first?.reason == ReviewBlock.recovery.message,
+              "Resuming a review preserves the original recovery copy and skips completed checks")
         let otherSide = try verifier.findMatch(pair.first { $0 != item }!, in: scan.items)
         check(!DevBatchReview.canConfirm([plan, otherSide], retention: Retention(), roots: []),
               "Never authorize both sides of a match")
@@ -444,6 +450,10 @@ struct DevTests {
         check(review.checked == 4 && review.plans.count == 2 && review.space.count == 3, "Only three generated packs")
         check(updates.contains(1), "Expose verified results during review")
         check(Set(review.kept.map(\.item.kind)) == [.dist, .uv], "Do not bundle unknown outputs or native cleanup")
+        let started = verifier.review(inventory.items.filter { $0.kind != .node }, in: inventory.items)
+        let continued = verifier.review(inventory.items, in: inventory.items, continuing: started)
+        check(continued.checked == review.checked && continued.plans == review.plans && continued.space == review.space,
+              "Continue pending checks without duplicating verified or kept locations")
         check(DevBatchReview.canConfirm(review.plans, retention: Retention(), roots: []), "Accept mixed checks")
         check(!DevBatchReview.canConfirm(review.plans, retention: Retention(days: 14), roots: []), "Recheck the age limit")
         check(!DevBatchReview.canConfirm(review.plans, retention: Retention(), roots: ["Extras"]), "Recheck scan folders")

@@ -306,7 +306,7 @@ private struct DevBatch: View {
                 Spacer()
                 Text("\(dev.completed.formatted()) of \(dev.batchCount.formatted())")
                     .monospacedDigit().foregroundStyle(.secondary)
-                Button("Stop") { dev.stopBatchCheck() }
+                Button("Pause") { dev.pauseBatchCheck() }
                     .buttonStyle(.plain).foregroundStyle(Theme.teal)
             }.font(.system(size: 12, weight: .medium))
             ProgressView(value: Double(dev.completed), total: Double(max(1, dev.batchCount)))
@@ -327,12 +327,14 @@ private struct DevBatch: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if !dev.checking && dev.completed < dev.batchCount {
-                        Label("Stopped after \(dev.completed.formatted()) of \(dev.batchCount.formatted()) locations.", systemImage: "pause.circle")
+                        Label("Paused after \(dev.completed.formatted()) of \(dev.batchCount.formatted()) locations.", systemImage: "pause.circle")
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     if plans.isEmpty {
                         if dev.checking {
                             Text("You can select files as soon as they pass the checks. It’s safe to close the panel while you wait.").hint()
+                        } else if dev.canResume(retention: model.retention) {
+                            Text("Resume checks to look for files you can move to Trash.").hint()
                         } else {
                             Label("Nothing ready to move", systemImage: "lock")
                                 .font(.system(size: 18, weight: .semibold))
@@ -350,7 +352,7 @@ private struct DevBatch: View {
                             }.buttonStyle(.plain).foregroundStyle(Theme.teal)
                         }
                         Text(dev.checking
-                             ? "Select what to move to Trash. Opening details or continuing stops the remaining checks."
+                             ? "Checks continue while you inspect results. Choose Continue to pause and review your selection."
                              : "Select what to move to Trash. Open a row to see which files qualify and how to restore them.").hint()
                         ForEach(kinds, id: \.self) { type in
                             if let entries = groups[type] { readyGroup(entries) }
@@ -372,7 +374,9 @@ private struct DevBatch: View {
             VStack(spacing: 10) {
                 if !dev.checking && (plans.isEmpty || dev.completed < dev.batchCount) {
                     HStack {
-                        Button("Check again") { dev.beginReview(retention: model.retention) }
+                        Button(dev.canResume(retention: model.retention) ? "Resume checks" : "Check again") {
+                            dev.beginReview(retention: model.retention)
+                        }
                             .buttonStyle(.plain).foregroundStyle(Theme.teal)
                         Spacer()
                         if plans.isEmpty { AgeMenu(model: model) }

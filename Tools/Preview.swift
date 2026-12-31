@@ -277,6 +277,8 @@ struct Preview {
             try render("kept")
             dev.previewBatch(mixed.plans, all: true, excluded: [], checkingType: .bytecode)
             try render("checking")
+            dev.pauseBatchCheck()
+            try render("paused")
             dev.close()
             dev.leaveReview()
             dev.openItem(sample.items[6])

@@ -178,16 +178,29 @@ struct MenuSmoke {
                 print("FAIL  Empty type must offer an all-types review"); exit(1)
             }
             dev.sampleReview = nil
-            dev.previewBatch(mixed.plans, all: true, checkingType: .bytecode)
+            dev.previewBatch(Array(mixed.plans.prefix(2)), all: true, checkingType: .bytecode)
             dev.selected.insert(mixed.plans[0].item.path)
+            dev.inspect(mixed.plans[0])
+            precondition(dev.checking && dev.plan == mixed.plans[0])
+            dev.leaveItem(mixed.plans[0].item)
+            precondition(dev.checking && dev.selectedPlans == [mixed.plans[0]])
+            dev.inspect(mixed.plans[1])
             dev.close()
-            precondition(dev.checking && dev.selected.isEmpty && !dev.acknowledged)
+            guard case .batch(nil) = dev.page, dev.checking, dev.selected.isEmpty, !dev.acknowledged, dev.plan == nil
+            else { print("FAIL  Closing inspected files did not clear consent"); exit(1) }
             dev.selected.insert(mixed.plans[0].item.path)
             dev.reviewSelection()
             guard case .batchConfirm(nil) = dev.page, !dev.checking, dev.selectedPlans == [mixed.plans[0]] else {
                 print("FAIL  Continue with the checked subset only"); exit(1)
             }
-            print("PASS  Per-type review, empty-state recovery, background checks and early continuation")
+            dev.sampleReview = mixed
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(22, 23)
+            try await click(55, content.bounds.height - 98)
+            guard case .batch(nil) = dev.page, dev.batch == mixed.plans, dev.selectedPlans == [mixed.plans[0]],
+                  !dev.acknowledged else { print("FAIL  Resume without selecting new results"); exit(1) }
+            dev.sampleReview = nil
+            print("PASS  Inspect during checks, pause on confirmation, resume and keep only explicit selections")
             dev.openGroup(.environment)
             try await Task.sleep(for: .milliseconds(260))
             try await click(160, 160)
