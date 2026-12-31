@@ -14,24 +14,33 @@ struct DevBatchReview: Sendable {
 
     // Only one side of a pair may be offered. This also keeps npm's recovery
     // archives out of a batch that uses them to verify a local installation.
-    private var targets = Set<String>()
-    private var targetParents = Set<String>()
-    private var recovery = Set<String>()
+    private var targets = PathIndex()
+    private var recovery = PathIndex()
 
-    private static func parents(of path: String) -> [String] {
-        path.indices.compactMap { path[$0] == "/" ? String(path[..<$0]) : nil }
-    }
+    // Index parents on both sides. A new selection only needs to check its own
+    // path components, even when thousands of recovery copies are already in use.
+    private struct PathIndex: Sendable {
+        private(set) var paths = Set<String>()
+        private var parents = Set<String>()
 
-    private func overlapsTarget(_ path: String) -> Bool {
-        targets.contains(path) || targetParents.contains(path) || !targets.isDisjoint(with: Self.parents(of: path))
+        mutating func insert(_ path: String) {
+            guard paths.insert(path).inserted else { return }
+            for index in path.indices where path[index] == "/" { parents.insert(String(path[..<index])) }
+        }
+
+        func overlaps(_ path: String) -> Bool {
+            guard !paths.isEmpty else { return false }
+            if paths.contains(path) || parents.contains(path) { return true }
+            return path.indices.contains { path[$0] == "/" && paths.contains(String(path[..<$0])) }
+        }
     }
 
     func isRecovery(_ item: DevArtifact) -> Bool {
-        recovery.contains(item.path.lowercased())
+        recovery.paths.contains(item.path.lowercased())
     }
 
     func canUseAsCopy(_ item: DevArtifact) -> Bool {
-        !targets.contains(item.path.lowercased())
+        !targets.paths.contains(item.path.lowercased())
     }
 
     mutating func keep(_ item: DevArtifact, _ reason: String) {
@@ -45,15 +54,14 @@ struct DevBatchReview: Sendable {
         if case .folder(let copy) = plan.proof, !copy.packageInputs.isEmpty {
             references += DevRoots.stores.compactMap { $0.value == .npm ? $0.key.lowercased() : nil }
         }
-        guard !overlapsTarget(path), !references.contains(where: overlapsTarget),
-              !recovery.union(references).contains(where: {
-                  DevRoots.contains($0, path) || DevRoots.contains(path, $0)
+        guard !targets.overlaps(path), !recovery.overlaps(path),
+              !references.contains(where: {
+                  targets.overlaps($0) || DevRoots.contains($0, path) || DevRoots.contains(path, $0)
               }) else {
             return keep(plan.item, ReviewBlock.recovery.message)
         }
         targets.insert(path)
-        targetParents.formUnion(Self.parents(of: path))
-        recovery.formUnion(references)
+        for reference in references { recovery.insert(reference) }
         plans.append(plan)
         space = space + plan.space
     }

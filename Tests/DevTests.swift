@@ -46,6 +46,7 @@ struct DevTests {
     static func main() throws {
         try discovery()
         try skippedFolders()
+        recoveryPaths()
         try projects()
         try changed()
         try git()
@@ -172,6 +173,30 @@ struct DevTests {
         let itemPaths = try DevScanner(disk: nested).scan(at: f.now).items.map(\.path)
         check(!itemPaths.contains(target) && itemPaths.contains(reference), "Do not measure around a skipped folder")
         print("PASS  Skipped folders stay out of scans, source reads, recovery copies and earlier cleanup plans")
+    }
+
+    private static func recoveryPaths() {
+        func plan(_ path: String, keep reference: String) -> DevPlan {
+            let space = Space(bytes: 4096, count: 1)
+            let item = DevArtifact(path: path, kind: .dist, space: space, latest: .distantPast,
+                                   device: 1, inode: 1, blocked: nil)
+            let proof = Rebuild(reference: reference, instruction: "sample", stamp: Data(), space: space)
+            return DevPlan(item: item, retention: Retention(), roots: DevRoots(), reference: reference, proof: .folder(proof))
+        }
+        func allowed(_ plans: [DevPlan]) -> Bool {
+            DevBatchReview.canConfirm(plans, retention: Retention(), roots: DevRoots())
+        }
+        let first = plan("Development/site/dist", keep: "Code/copy/dist")
+        for path in ["Code/copy", "code/COPY/dist", "Code/copy/dist/assets",
+                     "Development/site", "development/site/DIST", "Development/site/dist/assets"] {
+            let other = plan(path, keep: "Independent/demo/dist")
+            check(!allowed([first, other]) && !allowed([other, first]), "Conflicting paths in either order: \(path)")
+        }
+        check(!allowed([plan("Code/site/dist", keep: "Code/site")]) &&
+              !allowed([plan("Code/site", keep: "Code/site/dist")]), "Reject nested self-references")
+        check(allowed([first, plan("Code/copy/dist-tools", keep: "Code/copy/dist")]),
+              "Two projects can keep the same copy without a prefix collision")
+        print("PASS  Recovery folders, ancestors and descendants remain protected in any order")
     }
 
     private static func projects() throws {
