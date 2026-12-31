@@ -8,6 +8,7 @@ struct DevView: View {
     var body: some View {
         switch dev.page {
         case .overview: dashboard
+        case .partial: DevPartialScan(dev: dev)
         case .folders: DevFolders(model: model)
         case .batch(let kind): DevBatch(model: model, kind: kind, confirming: false)
         case .batchConfirm(let kind): DevBatch(model: model, kind: kind, confirming: true)
@@ -52,7 +53,10 @@ struct DevView: View {
                 }
                 .padding(22).frame(maxHeight: .infinity)
             } else if let inventory = dev.inventory {
-                if dev.groups.isEmpty {
+                if dev.groups.isEmpty && inventory.incomplete > 0 {
+                    Placeholder(symbol: "folder.badge.questionmark", title: "Partial scan",
+                                message: "Some folders could not be checked. Review the paths and try again.")
+                } else if dev.groups.isEmpty {
                     Placeholder(symbol: "folder", title: "No build folders found", message: "Add a project folder to expand the scan.")
                 } else {
                     ScrollView {
@@ -63,7 +67,8 @@ struct DevView: View {
                                 SectionLabel("\(dev.groups.count) types")
                                 Spacer()
                                 if inventory.incomplete > 0 {
-                                    Text("\(inventory.incomplete) incomplete").foregroundStyle(.orange)
+                                    Button("Partial scan (\(inventory.incomplete.formatted())) ›") { dev.page = .partial }
+                                        .buttonStyle(.plain).foregroundStyle(Theme.teal)
                                 }
                                 Text("Scanned \(inventory.date.formatted(date: .omitted, time: .shortened))")
                                     .foregroundStyle(.secondary)
@@ -106,6 +111,8 @@ struct DevView: View {
                     }
                 } else if dev.inventory == nil {
                     PrimaryAction(title: "Scan development folders", symbol: "magnifyingglass") { dev.scan() }
+                } else if dev.groups.isEmpty, let inventory = dev.inventory, inventory.incomplete > 0 {
+                    PrimaryAction(title: "Review partial scan", symbol: "folder.badge.questionmark") { dev.page = .partial }
                 } else if dev.groups.isEmpty {
                     PrimaryAction(title: "Add project folder", symbol: "folder.badge.plus") { dev.updateRoots() }
                 } else {
@@ -243,6 +250,50 @@ extension DevArtifact {
         if DevRoots.stores[path] != nil { return (path as NSString).lastPathComponent }
         let parent = (path as NSString).deletingLastPathComponent
         return (parent as NSString).lastPathComponent
+    }
+}
+
+private struct DevPartialScan: View {
+    let dev: DevModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PageHeader("Partial scan", back: { dev.page = .overview })
+            ScrollView {
+                VStack(alignment: .leading, spacing: 15) {
+                    Text("Totals include only files AgentSweep could measure.").hint()
+                    if let inventory = dev.inventory {
+                        if inventory.incomplete > inventory.issues.count {
+                            SectionLabel("First \(inventory.issues.count) of \(inventory.incomplete.formatted()) issues")
+                        }
+                        ForEach(inventory.issues.indices, id: \.self) { index in
+                            let issue = inventory.issues[index]
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("~/" + issue.path).fontWeight(.medium).textSelection(.enabled)
+                                Text(explanation(issue.reason)).hint()
+                            }
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
+            }
+            Hairline()
+            HStack(spacing: 18) {
+                Button("Scan folders") { dev.message = nil; dev.page = .folders }
+                    .buttonStyle(.plain).foregroundStyle(Theme.teal)
+                PrimaryAction(title: "Scan again", symbol: "arrow.clockwise") {
+                    dev.page = .overview
+                    dev.scan()
+                }
+            }.padding(16)
+        }
+    }
+
+    private func explanation(_ reason: DevScanIssue.Reason) -> String {
+        switch reason {
+        case .addedFolder: "This added folder is missing or unavailable. Check its location or remove the entry in Scan folders."
+        case .unavailable: "Could not read the entire folder. Check access and try again."
+        case .depth: "This folder is beyond the 16-level search limit."
+        }
     }
 }
 

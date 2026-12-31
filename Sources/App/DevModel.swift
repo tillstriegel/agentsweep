@@ -2,7 +2,7 @@ import AppKit
 import Observation
 
 enum DevPage {
-    case overview, folders, group(DevKind), detail(DevArtifact), contents, confirm, executing, result(DevOutcome)
+    case overview, folders, partial, group(DevKind), detail(DevArtifact), contents, confirm, executing, result(DevOutcome)
     case batch(DevKind?), batchConfirm(DevKind?)
 }
 
@@ -98,6 +98,8 @@ final class DevModel {
         let pending = queuedReview
         queuedReview = nil
         guard let result else {
+            inventory = nil
+            groups = []
             message = "Could not scan this home folder. Check access and try again."
             return
         }
@@ -495,6 +497,8 @@ final class DevModel {
         if let result { finish(result, number: number) }
         else { scanStatus = "Checking local storage…" }
     }
+
+    func previewFailure() { finish(nil, number: number) }
 
     func preview(_ verified: DevPlan) {
         page = .detail(verified.item)

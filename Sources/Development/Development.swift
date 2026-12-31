@@ -208,11 +208,24 @@ struct DevArtifact: Identifiable, Equatable, Sendable {
     }
 }
 
+struct DevScanIssue: Sendable, Equatable {
+    enum Reason: Sendable { case addedFolder, unavailable, depth }
+    let path: String
+    let reason: Reason
+}
+
 struct DevInventory: Sendable {
     let date: Date
     var items: [DevArtifact] = []
-    var incomplete = 0
+    private(set) var incomplete = 0
+    private(set) var issues: [DevScanIssue] = []
     var dockerStatus = "Docker has not been checked."
+
+    mutating func recordIssue(_ path: String, _ reason: DevScanIssue.Reason = .unavailable) {
+        incomplete += 1
+        // A deep directory tree can exceed the search limit thousands of times.
+        if issues.count < 20 { issues.append(DevScanIssue(path: path, reason: reason)) }
+    }
 
     var space: Space { items.reduce(Space()) { $0 + $1.space } }
     var groups: [DevGroup] {

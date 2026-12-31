@@ -250,6 +250,20 @@ struct Preview {
             dev.display(sample)
             try render("development")
             try render("development-small", height: 360)
+            var partial = DevInventory(date: now)
+            partial.recordIssue("Freelance/Beacon", .addedFolder)
+            dev.display(partial)
+            try render("partial-empty", height: 360)
+            partial.items = sample.items
+            partial.recordIssue("Development/Horizon/.build")
+            partial.recordIssue("Development/" + String(repeating: "module/", count: 16) + "render", .depth)
+            dev.display(partial)
+            try render("partial-summary")
+            dev.page = .partial
+            try render("partial")
+            try render("partial-small", height: 360)
+            dev.page = .overview
+            dev.display(sample)
             dev.openGroup(.node)
             try render("projects")
             dev.openItem(sample.items[0])

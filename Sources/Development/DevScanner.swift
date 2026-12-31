@@ -37,11 +37,15 @@ final class DevScanner {
                     try self.measure(root + "/" + name, kind: .playwright, inputs: nil)
                 }
             } catch is CancellationError { throw CancellationError() }
-            catch { result.incomplete += 1 }
+            catch { result.recordIssue(root) }
         }
         for root in Set(disk.roots.projectsToScan).sorted() {
             try Task.checkCancellation()
-            guard disk.metadata(root) != nil else { continue }
+            guard !disk.roots.skips(root) else { continue }
+            guard disk.metadata(root) != nil else {
+                if disk.roots.added.contains(root) { result.recordIssue(root, .addedFolder) }
+                continue
+            }
             progress(root, result.items.count)
             try search(root, depth: 0, progress: progress)
         }
@@ -50,7 +54,7 @@ final class DevScanner {
 
     private func search(_ folder: String, depth: Int, progress: (String, Int) -> Void) throws {
         try Task.checkCancellation()
-        guard depth <= 16 else { result.incomplete += 1; return }
+        guard depth <= 16 else { result.recordIssue(folder, .depth); return }
         var names = Set<String>()
         var folders: [(String, ino_t)] = []
         do {
@@ -61,7 +65,7 @@ final class DevScanner {
             }
             guard seenFolders.insert(info.st_ino).inserted else { return }
         } catch is CancellationError { throw CancellationError() }
-        catch { result.incomplete += 1; return }
+        catch { result.recordIssue(folder); return }
 
         for (name, inode) in folders {
             try Task.checkCancellation()
@@ -118,7 +122,7 @@ final class DevScanner {
             }
         } catch is CancellationError { throw CancellationError() }
         catch {
-            result.incomplete += 1
+            result.recordIssue(path)
             blocked = ReviewBlock.unavailable.message
         }
         guard usage.bytes > 0 || blocked == ReviewBlock.unavailable.message else { return }

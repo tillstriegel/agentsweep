@@ -46,6 +46,7 @@ struct DevTests {
     static func main() async throws {
         try discovery()
         try skippedFolders()
+        try partialScans()
         recoveryPaths()
         comparisonLimit()
         try projects()
@@ -174,6 +175,28 @@ struct DevTests {
         let itemPaths = try DevScanner(disk: nested).scan(at: f.now).items.map(\.path)
         check(!itemPaths.contains(target) && itemPaths.contains(reference), "Do not measure around a skipped folder")
         print("PASS  Skipped folders stay out of scans, source reads, recovery copies and earlier cleanup plans")
+    }
+
+    private static func partialScans() throws {
+        let f = Fixture()
+        try f.put("Scratch/notes")
+        let disk = try DeveloperDisk(home: f.home, roots: DevRoots(added: ["Client", "Private"], skipped: ["Private"]))
+        let scanner = DevScanner(disk: disk)
+        let missing = try scanner.scan()
+        check(missing.items.isEmpty && missing.incomplete == 1, "Distinguish a missing added project from an empty scan")
+        check(missing.issues == [DevScanIssue(path: "Client", reason: .addedFolder)], "Ignore missing defaults and skipped projects")
+
+        try node(f, "Client")
+        let restored = try scanner.scan()
+        check(restored.issues.isEmpty && restored.incomplete == 0 && restored.items.count == 1, "A new scan replaces old issues")
+        let deep = "Development" + String(repeating: "/level", count: 17)
+        try node(f, deep)
+        let limited = try scanner.scan()
+        check(limited.items.count == 1 && limited.issues == [DevScanIssue(path: deep, reason: .depth)],
+              "Describe the search limit and keep measured results available")
+        let capped = try f.inventory((0..<30).map { "Missing\($0)" })
+        check(capped.incomplete == 31 && capped.issues.count == 20, "Count all issues and keep a bounded sample")
+        print("PASS  Missing projects, depth limits, issue cap and recovery after a fresh scan")
     }
 
     private static func recoveryPaths() {

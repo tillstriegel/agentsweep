@@ -103,6 +103,28 @@ struct MenuSmoke {
             try await click(22, 23)
             guard case .development = model.screen else { print("FAIL  Return from settings"); exit(1) }
             print("PASS  Settings uses an explicit update action and returns to Development")
+            dev.scan()
+            dev.toggleQueuedReview(retention: model.retention)
+            dev.previewFailure()
+            guard dev.inventory == nil, dev.groups.isEmpty, dev.queuedReview == nil, dev.message != nil else {
+                print("FAIL  Failed scan left a stale review available"); exit(1)
+            }
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(189, content.bounds.height - 34)
+            precondition(dev.scanStatus != nil)
+            var partial = DevInventory(date: Date())
+            partial.recordIssue("Freelance/Beacon", .addedFolder)
+            dev.toggleQueuedReview(retention: model.retention)
+            dev.previewScan(partial)
+            precondition(dev.queuedReview == nil && dev.selected.isEmpty)
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(189, content.bounds.height - 34)
+            guard case .partial = dev.page else { print("FAIL  Review partial scan"); exit(1) }
+            try await click(205, content.bounds.height - 34)
+            guard case .overview = dev.page, dev.scanStatus != nil else { print("FAIL  Retry partial scan"); exit(1) }
+            dev.previewScan(sample)
+            try await Task.sleep(for: .milliseconds(260))
+            print("PASS  Replace stale results, explain missing folders and retry a partial scan")
             try await click(66, content.bounds.height - 69)
             guard case .folders = dev.page else { print("FAIL  Missing scan folders"); exit(1) }
             dev.chooseFolder = { _ in "Development/client-work" }

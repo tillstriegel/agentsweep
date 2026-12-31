@@ -47,6 +47,12 @@ Some folders still require a matching local copy. AgentSweep checks up to 12 pos
 
 When checking one location on its own, use **Choose from** to pick files, then **Review selected files** to confirm the amount. AgentSweep checks the original evidence for the entire location again. If it has changed, the app skips the location.
 
+### Partial development scans
+
+Select **Partial scan** to see which folders AgentSweep could not check. If nothing was found, choose **Review partial scan**. The list shows up to 20 paths and explains the issue for each. The app keeps this list in memory. Measured items remain available for review.
+
+If a project moved, use **Scan folders** to remove the old entry and add its new location. If access changed, restore it and choose **Scan again**. A failed scan clears old results.
+
 ### Skip a project or cache
 
 Open **Development → Scan folders → Skip folder…** and choose a local folder under your home folder. AgentSweep saves the path on your Mac. Go back to scan with the new list. The folder and its contents cannot qualify for Development cleanup or serve as a recovery copy. If you skip a folder inside a dependency tree or shared cache, AgentSweep skips that entire tree or cache.
