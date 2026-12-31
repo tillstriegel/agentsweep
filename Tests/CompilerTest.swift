@@ -101,5 +101,54 @@ struct CompilerTest {
         try handle.close()
         try DevVerifier.checkIdle(root)
         print("PASS  A held file blocks the folder until the handle closes.")
+        try checkHashCaches(root: root + "/by_hash", python: python, verifier: verifier)
+    }
+
+    static func checkHashCaches(root: String, python: String, verifier: DevVerifier) throws {
+        let manager = FileManager.default
+        let cache = root + "/__pycache__"
+        try manager.createDirectory(atPath: cache, withIntermediateDirectories: true)
+        let source = Data("# café\r\nraise RuntimeError('Never execute this file')\r\n".utf8)
+        let script = """
+        import importlib.util, importlib._bootstrap_external as pyc, sys
+        text = sys.stdin.buffer.read()
+        code = compile(text, sys.argv[1], 'exec', dont_inherit=True, optimize=0)
+        digest = importlib.util.source_hash(text)
+        sys.stdout.buffer.write(pyc._code_to_hash_pyc(code, digest, checked=sys.argv[2] == "checked"))
+        """
+        for name in ["checked", "unchecked", "old_hash", "damaged", "bad_flags", "reserved", "orphan"] {
+            let file = root + "/" + name + ".py"
+            if name != "orphan" {
+                try source.write(to: URL(fileURLWithPath: file), options: .withoutOverwriting)
+            }
+            let result = try LocalTool.run("/usr/bin/sandbox-exec",
+                ["-p", "(version 1) (allow default) (deny network*) (deny file-write*)", python,
+                 "-I", "-B", "-S", "-c", script, file, name], output: true, input: source)
+            precondition(result.status == 0 && result.data.count > 64)
+            var data = result.data
+            switch name {
+            case "old_hash": data[8] ^= 1
+            case "damaged": data[data.count - 1] ^= 1
+            case "bad_flags": data[4] = 2
+            case "reserved": data[5] = 1
+            default: break
+            }
+            try data.write(to: URL(fileURLWithPath: cache + "/" + name + ".cpython-39.pyc"), options: .withoutOverwriting)
+        }
+        let inventory = try DevScanner(disk: verifier.disk).scan(at: verifier.now)
+        let item = inventory.items.first { $0.path.hasSuffix("/by_hash/__pycache__") }!
+        let review = verifier.review([item], in: inventory.items)
+        guard review.plans.count == 1, case .files(let files) = review.plans[0].proof,
+              files.map({ ($0.path as NSString).lastPathComponent }) == ["checked.cpython-39.pyc", "unchecked.cpython-39.pyc"]
+        else { fatalError("Both hash modes need a matching source hash and identical bytecode. Reject unknown flags.") }
+        var simulated: [String] = []
+        let result = DevCleanup.execute(review.plans, acknowledged: true, verifier: verifier,
+                                        trash: { simulated.append($0) }, native: { _ in fatalError() })
+        precondition(result.moved == review.space && simulated == files.map(\.path))
+        try manager.linkItem(atPath: root + "/checked.py", toPath: root + "/shared.py")
+        let changed = DevCleanup.execute(review.plans, acknowledged: true, verifier: verifier,
+                                         trash: { _ in fatalError("Expected the plan to change") }, native: { _ in fatalError() })
+        precondition(changed.block == .changed && changed.moved.count == 0)
+        print("PASS  Both CPython hash modes require exact source and payload matches. Shared inputs block a stale plan.")
     }
 }
