@@ -38,8 +38,7 @@ struct Preview {
         }
     }
 
-    static func development() -> DevInventory {
-        let date = Date()
+    static func development(at date: Date = Date()) -> DevInventory {
         var result = DevInventory(date: date)
         func add(_ path: String, _ kind: DevKind, _ mb: Int64, age: Double = 81, reason: String? = nil) {
             result.items.append(DevArtifact(path: path, kind: kind, space: Space(bytes: mb * 1_000_000, count: 231),
@@ -126,8 +125,7 @@ struct Preview {
         }
     }
 
-    static func example(compact: Bool = false) -> Inventory {
-        let now = Date()
+    static func example(compact: Bool = false, at now: Date = Date()) -> Inventory {
         var locations: [Location] = []
         func add(_ root: String, kind: Kind, count: Int, bytes: Int64, age: Int = 75) {
             let source = Catalog.byRoot[root]!
@@ -183,7 +181,10 @@ struct Preview {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let framed = CommandLine.arguments.contains("--readme")
-        let inventory = example(compact: framed)
+        // A fixed sample clock keeps the documentation and website examples consistent.
+        let sampleDate = DateComponents(year: 2026, month: 12, day: 26, hour: 9, minute: 41)
+        let now = framed ? Calendar.current.date(from: sampleDate) ?? Date() : Date()
+        let inventory = example(compact: framed, at: now)
         let examples = ["light-overview", "dark-development", "light-review", "dark-verified",
                         "light-activity", "dark-batch"]
         let frames: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]
@@ -240,17 +241,13 @@ struct Preview {
             model.finishSampleScan?(inventory)
             model.screen = .development
             let dev = model.development
-            let sample = development()
-            var overview = sample
-            if framed {
-                overview.items = sample.items.filter { [.node, .environment, .xcode, .pnpm].contains($0.kind) }
-            }
+            let sample = development(at: now)
             dev.previewScan()
             try render("preparing")
             dev.toggleQueuedReview(retention: model.retention)
             try render("queued")
             dev.stop()
-            dev.display(overview)
+            dev.display(sample)
             try render("development")
             try render("development-small", height: 360)
             dev.openGroup(.node)
@@ -315,7 +312,7 @@ struct Preview {
             try render("skipped")
             try render("skipped-small", height: 360)
             dev.updateRoots(skipping: true, removing: "Development/client-work")
-            dev.display(overview)
+            dev.display(sample)
             try render("folders-restored")
             dev.page = .result(DevOutcome(files: Outcome(moved: Space(bytes: 370_000_000, count: 210),
                                                          changed: 2, failures: 1, stopped: 14), block: .cancelled))

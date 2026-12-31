@@ -11,6 +11,7 @@
 
 <p align="center">
   <strong><a href="https://github.com/tillstriegel/agentsweep/releases/latest/download/AgentSweep-macOS.zip">Download for Apple silicon</a></strong>
+  &nbsp;&nbsp; <a href="https://agentsweep.dev/">Take&nbsp;a&nbsp;tour</a>
   &nbsp;&nbsp; <a href="https://github.com/tillstriegel/agentsweep/releases/latest">Release&nbsp;notes</a>
   &nbsp;&nbsp; <a href="docs/guide.md">User&nbsp;guide</a>
   &nbsp;&nbsp; <a href="#build-from-source">Build&nbsp;from&nbsp;source</a>
@@ -22,7 +23,7 @@
   <img src="docs/screenshots/dark-development-home.png" width="356" alt="Development tab with measured storage by type and the Review cleanup button">
 </p>
 
-<p align="center"><em>Agents and Development in the macOS menu bar. All screenshots use sample data.</em></p>
+<p align="center"><em>Agents and Development with sample data. Screenshots show this source version. See the release notes for changes in the download.</em></p>
 
 ## Find what grew
 
@@ -34,14 +35,15 @@ Click the broom in your menu bar to see the largest sources first. Select a fold
 | **Development** | `node_modules`, Python virtual environments and bytecode, `.next`, `dist`, Swift, Xcode, Rust and Gradle builds |
 | **Shared caches** | npm, pnpm, pip, uv, Cargo, Gradle, Playwright browser installs and local Docker Desktop build records |
 
-The totals include protected files. Some locations appear in both tabs. Open **Development** to start a project scan or add your own project folders.
+The totals include protected files. Some locations appear in both tabs. Use **Development → Scan folders** to add projects or [skip a private folder](docs/guide.md#skip-a-project-or-cache).
 
 ## Choose what goes
 
 **Scans never start a cleanup.** AgentSweep selects recognized agent caches older than seven days by default. Inspect individual files or change the age before you confirm.
 
 - **Logs and chats stay locked.** Each review requires a fresh opt-in, an explicit selection and a separate confirmation. The minimum age is 30 days.
-- **Select Review cleanup in Development** to check all types together. Select verified items as results arrive. Open **Kept on disk** to see why other files stay in place. The selection starts empty.
+- **Select Review cleanup in Development** to check all types together. The selection starts empty. Open a row to filter by path and pick individual files. **Select files only** leaves whole folders out. You can pause and resume checks without losing your choices.
+- **Open Kept on disk** to see why a location did not qualify. If nothing qualifies, the reasons appear automatically.
 - **A second build is optional for some files.** AgentSweep checks Python bytecode against source, Swift module caches against installed SDK files and webpack caches against project inputs. It can verify a complete npm install against local package archives. Other whole folders still need a matching copy.
 - **Review before moving files to Trash.** AgentSweep checks the selection again before moving it and never empties Trash. Pruning with Docker, uv or pnpm bypasses Trash and requires separate approval.
 
@@ -63,7 +65,7 @@ The app is signed locally and has no Apple notarization. macOS may block it on f
 
 ## Privacy
 
-AgentSweep runs locally. The agent scan reads file names and metadata. It does not read conversation contents. Development verification reads relevant source files, manifests and cached output. Settings, added scan folders and up to 30 days of size totals stay on your Mac. No account is required.
+AgentSweep runs locally. The agent scan reads file names and metadata. It does not read conversation contents. Development verification reads relevant source files, manifests and cached output. Settings, added and skipped folders, and up to 30 days of size totals stay on your Mac. No account is required.
 
 ## Build from source
 
