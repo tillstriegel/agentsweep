@@ -253,6 +253,7 @@ struct DevTests {
             let plan = try verifier.verify(item, reference: other)
             if item.needsCopy { check(try verifier.findMatch(item, in: scan.items) == plan, "Auto-detect duplicate projects") }
             check(plan.space == item.space && !plan.irreversible, "Folder proof and exact amount")
+            check(plan.selectingFiles([item.path]) == nil, "A whole folder must never turn into a file selection")
             var calls: [String] = []
             let outcome = DevCleanup.execute(plan, acknowledged: true, verifier: verifier, trash: { calls.append($0) },
                                              native: { _ in fatalError("Unexpected native action") })
@@ -570,6 +571,24 @@ struct DevTests {
                                         trash: { calls.append($0) }, native: { _ in fatalError() })
         check(result.files.moved == plan.space && calls == [webpack + "/0.pack", webpack + "/index.pack.gz"],
               "Keep fetch data, invalid packs and unknown files")
+        check(plan.selectingFiles([]) == nil && plan.selectingFiles([calls[0], webpack + "/1.pack"]) == nil,
+              "Reject empty selections and unverified paths")
+        let selection = plan.selectingFiles([calls[1]])!
+        check(selection.selectingFiles(Set(calls)) == plan, "Editing a selection preserves the complete proof")
+        var partialMoves: [String] = []
+        let partial = DevCleanup.execute(selection, acknowledged: true, verifier: verifier,
+                                         trash: { partialMoves.append($0) }, native: { _ in fatalError() })
+        check(partial.files.moved == selection.space && selection.space.count == 1 && partialMoves == [calls[1]],
+              "Move only the selected pack and report only its size")
+        let narrowed = review.plans.map { $0 == plan ? selection : $0 }
+        partialMoves = []
+        let combined = DevCleanup.execute(narrowed, acknowledged: true, verifier: verifier,
+                                          trash: { partialMoves.append($0) }, native: { _ in fatalError() })
+        check(combined.files.moved.count == 2 && !partialMoves.contains(calls[0]) && partialMoves.contains(calls[1]),
+              "Batch confirmation preserves a file selection")
+        let copied = plan.selectingFiles([calls[0]])!
+        check(!DevBatchReview.canConfirm([selection, copied], retention: Retention(), roots: DevRoots()),
+              "A location cannot appear twice, even with separate file selections")
         let denied = DevCleanup.execute(review.plans, acknowledged: false, verifier: verifier,
                                         trash: { _ in fatalError() }, native: { _ in fatalError() })
         check(denied.block == .notVerified, "No batch actions without explicit acknowledgment")

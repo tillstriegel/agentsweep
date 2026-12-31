@@ -145,10 +145,22 @@ struct CompilerTest {
         let result = DevCleanup.execute(review.plans, acknowledged: true, verifier: verifier,
                                         trash: { simulated.append($0) }, native: { _ in fatalError() })
         precondition(result.files.moved == review.space && simulated == files.map(\.path))
+        let subset = review.plans[0].selectingFiles([files[1].path])!
+        let other = inventory.items.first { $0.kind == .environment }!
+        let environment = try verifier.verify(other)
+        var picked: [String] = []
+        let selection = DevCleanup.execute([subset, environment], acknowledged: true, verifier: verifier,
+                                           trash: { picked.append($0) }, native: { _ in fatalError() })
+        precondition(picked.first == files[1].path && !picked.contains(files[0].path))
+        precondition(selection.files.moved == subset.space + environment.space)
         try manager.linkItem(atPath: root + "/checked.py", toPath: root + "/shared.py")
         let changed = DevCleanup.execute(review.plans, acknowledged: true, verifier: verifier,
                                          trash: { _ in fatalError("Expected the plan to change") }, native: { _ in fatalError() })
         precondition(changed.block == .changed && changed.files.moved.count == 0)
+        let stale = DevCleanup.execute([subset, environment], acknowledged: true, verifier: verifier,
+                                       trash: { precondition(!$0.hasPrefix(item.path)) }, native: { _ in fatalError() })
+        precondition(stale.files.changed == 1 && stale.files.moved == environment.space)
+        print("PASS  A partial file selection rechecks the full proof and never adds other files.")
         print("PASS  Both CPython hash modes require exact source and payload matches. Shared inputs block a stale plan.")
     }
 }

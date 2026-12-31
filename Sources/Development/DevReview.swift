@@ -14,7 +14,8 @@ struct DevPlan: Equatable, Sendable {
     let roots: DevRoots
     let reference: String?
     let proof: Proof
-    let space: Space
+    private(set) var space: Space
+    private(set) var selectedFiles: Set<String>?
 
     init(item: DevArtifact, retention: Retention, roots: DevRoots, reference: String?, proof: Proof) {
         self.item = item
@@ -27,6 +28,25 @@ struct DevPlan: Equatable, Sendable {
         } else {
             space = item.space
         }
+    }
+
+    // Keep every verified file in the proof, even when only some are selected.
+    // A changed input or a different set of eligible files must invalidate the plan.
+    func selectingFiles(_ paths: Set<String>) -> Self? {
+        guard case .files(let files) = proof, !paths.isEmpty else { return nil }
+        var amount = Space()
+        for file in files where paths.contains(file.path) { amount.add(file.fingerprint.bytes) }
+        guard amount.count == paths.count else { return nil }
+        var copy = self
+        copy.selectedFiles = amount.count == files.count ? nil : paths
+        copy.space = amount
+        return copy
+    }
+
+    func matches(_ checked: Self) -> Bool {
+        guard item.id == checked.item.id else { return false }
+        if let selectedFiles { return self == checked.selectingFiles(selectedFiles) }
+        return self == checked
     }
 
     var irreversible: Bool {
@@ -206,11 +226,12 @@ enum DevCleanup {
                 let checked = verifier.review(chunk.map(\.item), in: []).plans
                 for entry in chunk {
                     if Task.isCancelled { result.block = .cancelled; break }
-                    guard checked.contains(entry), case .files(let files) = entry.proof else {
+                    guard checked.contains(where: entry.matches), case .files(let files) = entry.proof else {
                         result.files.changed += entry.space.count
                         continue
                     }
-                    moveFiles(files, on: verifier.disk, trash: trash, progress: progress, into: &result)
+                    moveFiles(files, selected: entry.selectedFiles, on: verifier.disk,
+                              trash: trash, progress: progress, into: &result)
                 }
                 remaining = remaining.dropFirst(chunk.count)
             } else {
@@ -243,7 +264,7 @@ enum DevCleanup {
             guard acknowledged, plan.retention == verifier.retention, plan.roots == verifier.disk.roots
             else { throw ReviewBlock.notVerified }
             let checked = try verifier.verify(plan.item, reference: plan.reference)
-            guard checked == plan else { throw ReviewBlock.changed }
+            guard plan.matches(checked) else { throw ReviewBlock.changed }
             try Task.checkCancellation()
             let disk = verifier.disk
             switch checked.proof {
@@ -264,7 +285,8 @@ enum DevCleanup {
                     result.files.moved = checked.space
                 } catch { result.files.failures = checked.space.count }
             case .files(let files):
-                moveFiles(files, on: disk, trash: trash, progress: progress, into: &result)
+                moveFiles(files, selected: plan.selectedFiles, on: disk,
+                          trash: trash, progress: progress, into: &result)
             }
         } catch is CancellationError { result.block = .cancelled }
         catch let reason as ReviewBlock { result.block = reason }
@@ -275,9 +297,10 @@ enum DevCleanup {
         return result
     }
 
-    private static func moveFiles(_ files: [VerifiedFile], on disk: DeveloperDisk, trash: (String) throws -> Void,
+    private static func moveFiles(_ files: [VerifiedFile], selected: Set<String>?, on disk: DeveloperDisk,
+                                  trash: (String) throws -> Void,
                                   progress: (Int) -> Void, into result: inout DevOutcome) {
-        for file in files {
+        for file in files where selected?.contains(file.path) ?? true {
             if Task.isCancelled { result.block = .cancelled; return }
             defer {
                 if result.files.processed % 20 == 1 { progress(result.files.processed) }
