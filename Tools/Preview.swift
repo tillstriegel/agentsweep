@@ -213,6 +213,13 @@ struct Preview {
                 let filename = framed ? documentationNames[name] ?? name : name
                 try png.write(to: folder.appendingPathComponent("\(scheme)-\(filename).png"))
             }
+            model.refresh()
+            model.stopScan()
+            try render("stopped")
+            model.refresh()
+            model.finishSampleScan?(nil)
+            try render("scan-error")
+            model.refresh()
             let samples: [Int64] = [1200, 1700, 2100, 1500, 1820, 1430, 1700, 1900, 2230]
             for (index, amount) in samples.enumerated() {
                 var previous = inventory.agents.flatMap(\.locations)
@@ -221,8 +228,14 @@ struct Preview {
                 let date = inventory.date.addingTimeInterval(Double(index - samples.count) * 86_400)
                 model.display(Inventory(date: date, freeBytes: nil, locations: previous), finished: true)
             }
-            model.display(inventory, finished: true)
+            model.finishSampleScan?(inventory)
             try render("overview")
+            model.refresh()
+            try render("scanning")
+            model.stopScan()
+            try render("previous")
+            model.refresh()
+            model.finishSampleScan?(inventory)
             model.screen = .development
             let dev = model.development
             let sample = development()

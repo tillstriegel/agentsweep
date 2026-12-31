@@ -17,11 +17,7 @@ struct ActivityView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader("Storage activity", back: { model.screen = .overview }) {
-                if model.scanning != nil {
-                    ProgressView().controlSize(.small)
-                } else {
-                    IconButton(symbol: "arrow.clockwise", label: "Scan now") { model.refresh() }
-                }
+                AgentScanButton(model: model)
             }
             Picker("Compare scans", selection: $byDay) {
                 Text("Since last scan").tag(false)

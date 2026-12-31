@@ -1,5 +1,20 @@
 import SwiftUI
 
+struct AgentScanButton: View {
+    let model: SweepModel
+
+    var body: some View {
+        if case .scanning(let progress) = model.scan {
+            IconButton(symbol: "stop.circle", label: "Stop agent scan") { model.stopScan() }
+                .accessibilityValue(progress)
+                .keyboardShortcut(".")
+        } else {
+            IconButton(symbol: "arrow.clockwise", label: "Scan now") { model.refresh() }
+                .keyboardShortcut("r")
+        }
+    }
+}
+
 struct DashboardHeader: View {
     let model: SweepModel
     let development: Bool
@@ -20,12 +35,7 @@ struct DashboardHeader: View {
                     }
                 } else {
                     IconButton(symbol: "chart.xyaxis.line", label: "Storage activity") { model.screen = .activity }
-                    if model.scanning != nil {
-                        ProgressView().controlSize(.small).frame(width: 26)
-                    } else {
-                        IconButton(symbol: "arrow.clockwise", label: "Scan now") { model.refresh() }
-                            .keyboardShortcut("r")
-                    }
+                    AgentScanButton(model: model)
                 }
                 IconButton(symbol: "gearshape", label: "Settings") {
                     model.screen = .settings(fromDevelopment: development)
@@ -68,18 +78,21 @@ struct Overview: View {
                 HStack {
                     SectionLabel(inventory.agents.count == 1 ? "1 source" : "\(inventory.agents.count) sources")
                     Spacer()
-                    if model.scanFailed {
+                    switch model.scan {
+                    case .failed:
                         Text("Scan failed · Showing last scan").foregroundStyle(.orange)
-                    } else if let scanning = model.scanning {
-                        Text(scanning).foregroundStyle(.secondary)
-                    } else if !inventory.incomplete.isEmpty {
+                    case .stopped:
+                        Text("Stopped · Showing last scan").foregroundStyle(.secondary)
+                    case .scanning(let progress):
+                        Text(progress).foregroundStyle(.secondary).monospacedDigit()
+                    case .idle where !inventory.incomplete.isEmpty:
                         Button {
                             model.screen = .limits
                         } label: {
                             Label("Partial scan", systemImage: "exclamationmark.triangle")
                         }
                         .foregroundStyle(.orange).buttonStyle(.plain)
-                    } else {
+                    case .idle:
                         Text("Scanned \(inventory.date.formatted(date: .omitted, time: .shortened))")
                             .foregroundStyle(.secondary)
                     }
@@ -88,8 +101,12 @@ struct Overview: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 11)
                 if inventory.agents.isEmpty {
-                    Placeholder(symbol: "tray", title: model.scanning == nil ? "No files found" : "Checking storage",
-                                message: model.scanning ?? "No files were found in supported folders.")
+                    if case .scanning(let progress) = model.scan {
+                        Placeholder(symbol: "magnifyingglass", title: "Checking storage", message: progress)
+                    } else {
+                        Placeholder(symbol: "tray", title: "No files found",
+                                    message: "No files were found in supported folders.")
+                    }
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 0) {
@@ -118,20 +135,28 @@ struct Overview: View {
                                   detail: model.cacheTotal.count > 0 ? sizeText(model.cacheTotal.bytes) : nil) {
                         model.beginReview()
                     }
-                    .disabled(model.scanFailed || inventory.agents.isEmpty)
+                    .disabled(model.scan == .failed || inventory.agents.isEmpty)
                     .help("Review older caches. Logs and chats need separate approval.")
                 }
                 .padding(.horizontal, 17)
                 .padding(.top, 12)
                 .padding(.bottom, 16)
-            } else if model.scanFailed {
-                Placeholder(symbol: "externaldrive.badge.exclamationmark", title: "Can’t scan this home folder",
-                            message: "Check that the folder is available on a local disk and try again.")
-                PrimaryAction(title: "Try again") { model.refresh() }.padding(17)
             } else {
-                Placeholder(symbol: "magnifyingglass", title: "Checking agent storage",
-                            message: model.scanning ?? "Preparing the first scan…")
-                Text("Only file names and metadata are checked.").hint().padding(18)
+                switch model.scan {
+                case .failed:
+                    Placeholder(symbol: "externaldrive.badge.exclamationmark", title: "Can’t scan this home folder",
+                                message: "Check that the folder is available on a local disk and try again.")
+                    PrimaryAction(title: "Try again") { model.refresh() }.padding(17)
+                case .stopped:
+                    Placeholder(symbol: "stop.circle", title: "Scan stopped",
+                                message: "Start a new scan to measure agent storage. No files have been moved.")
+                    PrimaryAction(title: "Scan again") { model.refresh() }.padding(17)
+                case .scanning(let progress):
+                    Placeholder(symbol: "magnifyingglass", title: "Checking agent storage", message: progress)
+                    Text("Only file names and metadata are checked.").hint().padding(18)
+                case .idle:
+                    PrimaryAction(title: "Scan now") { model.refresh() }.padding(17)
+                }
             }
         }
     }

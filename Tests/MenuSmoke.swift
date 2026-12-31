@@ -43,6 +43,34 @@ struct MenuSmoke {
                 }
                 try await Task.sleep(for: .milliseconds(260))
             }
+            let latest = model.inventory!
+            let previousSize = model.cacheTotal
+            try await click(341, 24)
+            guard case .scanning = model.scan, let delayed = model.finishSampleScan else {
+                print("FAIL  Start agent scan"); exit(1)
+            }
+            try await click(341, 24)
+            precondition(model.scan == .stopped && model.cacheTotal == previousSize)
+            model.scanIfDue()
+            precondition(model.scan == .stopped)
+            model.refresh()
+            delayed(nil)
+            guard case .scanning = model.scan else { print("FAIL  Stale scan changed a new scan"); exit(1) }
+            model.finishSampleScan?(latest)
+            precondition(model.scan == .idle && model.inventory?.date == latest.date)
+            let firstScan = SweepModel(defaults: nil)
+            firstScan.refresh()
+            firstScan.display(latest, finished: false)
+            firstScan.stopScan()
+            firstScan.finishSampleScan?(latest)
+            precondition(firstScan.inventory == nil && firstScan.history.days.isEmpty)
+            firstScan.refresh()
+            firstScan.display(latest, finished: false)
+            firstScan.beginReview()
+            firstScan.setHistory(true)
+            firstScan.finishSampleScan?(nil)
+            precondition(firstScan.scan == .failed && firstScan.review == nil && firstScan.cacheTotal == Space())
+            print("PASS  Cancel, restart and ignore late scans without storing incomplete data")
             try await click(256, 61)
             guard case .development = model.screen else { print("FAIL  Development tab"); exit(1) }
             try await click(375, 24)

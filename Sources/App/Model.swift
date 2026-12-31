@@ -6,6 +6,10 @@ enum Screen {
     case confirmation, moving, done(Outcome)
 }
 
+enum AgentScan: Equatable {
+    case idle, scanning(String), stopped, failed
+}
+
 @MainActor
 @Observable
 final class SweepModel {
@@ -17,9 +21,8 @@ final class SweepModel {
     private(set) var change: Int64?
     private(set) var history: UsageHistory
     private(set) var historySaveFailed = false
-    private(set) var scanning: String?
+    private(set) var scan: AgentScan = .idle
     private(set) var measuringOther = false
-    private(set) var scanFailed = false
     private(set) var retention: Retention
     private(set) var review: Review?
     private(set) var completed = 0
@@ -43,6 +46,9 @@ final class SweepModel {
     @ObservationIgnored private var scanNumber = 0
     @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored private var lastAttempt: Date?
+    #if DEV_PREVIEW
+    @ObservationIgnored private(set) var finishSampleScan: ((Inventory?) -> Void)?
+    #endif
 
     init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
@@ -56,31 +62,32 @@ final class SweepModel {
     func scanIfDue() {
         guard intervalMinutes > 0, review == nil, !development.executing else { return }
         development.scanIfDue(minutes: intervalMinutes)
-        if let lastAttempt, -lastAttempt.timeIntervalSinceNow < Double(intervalMinutes * 60) { return }
+        if let lastAttempt, -lastAttempt.timeIntervalSinceNow < Double(intervalMinutes) * 60 { return }
         refresh()
     }
 
     func refresh() {
-        guard scanning == nil, moveTask == nil, review == nil else { return }
-        scanFailed = false
+        if case .scanning = scan { return }
+        guard moveTask == nil, review == nil else { return }
         lastAttempt = Date()
-        scanning = "Checking folders…"
+        scan = .scanning("Checking folders…")
         scanNumber += 1
         let number = scanNumber
+        #if DEV_PREVIEW
+        // A simulated cleanup must never trigger a rescan of the user's home.
+        finishSampleScan = { [weak self] in self?.finishScan($0, number: number) }
+        #else
         scanTask = Task.detached(priority: .utility) { [self] in
             do {
-                let snapshot = try Scanner().scan(progress: { source, _ in
+                let snapshot = try Scanner().scan(progress: { source, index in
                     Task { @MainActor in
-                        guard number == scanNumber, scanning != nil else { return }
-                        scanning = "Checking \(source.agent.rawValue)…"
+                        guard number == scanNumber, case .scanning = scan else { return }
+                        scan = .scanning("Checking \(source.agent.rawValue) · \(index + 1) of \(Catalog.sources.count)")
                     }
                 }, candidatesReady: { partial in
                     Task { @MainActor in
-                        guard number == scanNumber, scanning != nil else { return }
-                        if inventory == nil {
-                            measuringOther = true
-                            display(partial, finished: false)
-                        }
+                        guard number == scanNumber, case .scanning = scan else { return }
+                        if inventory == nil { display(partial, finished: false) }
                     }
                 })
                 await finishScan(snapshot, number: number)
@@ -88,23 +95,45 @@ final class SweepModel {
                 await finishScan(nil, number: number)
             }
         }
+        #endif
+    }
+
+    func stopScan() {
+        guard case .scanning = scan else { return }
+        scanNumber += 1
+        scanTask?.cancel()
+        scanTask = nil
+        scan = .stopped
+        discardPartialScan()
+    }
+
+    private func discardPartialScan() {
+        guard measuringOther else { return }
+        measuringOther = false
+        if review != nil {
+            review = nil
+            historyAcknowledged = false
+            screen = .overview
+        }
+        inventory = nil
+        updateTotals()
     }
 
     private func finishScan(_ snapshot: Inventory?, number: Int) {
-        guard number == scanNumber else { return }
-        scanning = nil
+        guard number == scanNumber, case .scanning = scan else { return }
         scanTask = nil
-        measuringOther = false
         if let snapshot {
+            scan = .idle
             display(snapshot, finished: true)
         } else {
-            scanFailed = true
-            updateIcon()
+            scan = .failed
+            discardPartialScan()
         }
     }
 
     func display(_ snapshot: Inventory, finished: Bool) {
         inventory = snapshot
+        measuringOther = !finished
         updateTotals()
         if finished && snapshot.incomplete.isEmpty {
             history.record(snapshot)
@@ -145,7 +174,7 @@ final class SweepModel {
     }
 
     func beginReview(agent: Agent? = nil) {
-        guard let inventory, moveTask == nil, !scanFailed else { return }
+        guard let inventory, moveTask == nil, scan != .failed else { return }
         historyAcknowledged = false
         review = Review(inventory: inventory, agent: agent, retention: retention)
         screen = .review
@@ -187,11 +216,8 @@ final class SweepModel {
     func confirmMove() {
         guard case .confirmation = screen, moveTask == nil,
               let plan = review?.confirm(historyAcknowledged: historyAcknowledged) else { return }
-        scanNumber += 1
-        scanTask?.cancel()
-        scanTask = nil
-        scanning = nil
-        measuringOther = false
+        stopScan()
+        scan = .idle
         review = nil
         historyAcknowledged = false
         completed = 0

@@ -44,7 +44,7 @@ struct AgentDetails: View {
                                   detail: space.count > 0 ? sizeText(space.bytes) : nil) {
                         model.beginReview(agent: entry.agent)
                     }
-                    .disabled(model.scanFailed)
+                    .disabled(model.scan == .failed)
                 } else {
                     Label("The agent review keeps these files in place.", systemImage: "lock")
                         .hint()

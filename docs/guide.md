@@ -7,7 +7,7 @@ Open AgentSweep on macOS 14 or later. It checks known agent folders at launch an
 Click the broom icon to open the panel. If the menu bar has no room for the icon, open the app again in Finder. The panel can also appear in the upper-right corner of the screen.
 
 - **Storage activity** compares the last two complete scans and shows up to 30 days of size totals by source.
-- **Scan now** refreshes the inventory. You can start reviewing older files while AgentSweep measures larger folders.
+- **Scan now** (⌘R) refreshes the inventory. You can start reviewing older files while AgentSweep measures larger folders. Use **Stop agent scan** (⌘.) from Agents or Storage activity to keep the previous results. Stopped scans never enter the activity chart.
 - **Settings** lets you change the scan interval, the minimum cache age and the size shown in the menu bar. Check the installed version at the bottom. Choose **Check for Updates…** here or right-click the broom in the menu bar.
 - Select a source to inspect its folders. The folder buttons reveal items in Finder.
 
