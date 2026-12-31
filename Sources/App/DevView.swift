@@ -311,10 +311,8 @@ private struct DevBatch: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(confirming ? "Confirm cleanup" : "Review cleanup", back: {
-                if confirming {
-                    dev.acknowledged = false
-                    dev.page = .batch(kind)
-                } else { dev.leaveReview() }
+                if confirming { dev.cancelConfirmation() }
+                else { dev.leaveReview() }
             })
             if confirming { confirmation }
             else { review }
@@ -530,7 +528,6 @@ private struct DevBatch: View {
     }
 
     private var confirmation: some View {
-        @Bindable var dev = model.development
         let plans = dev.selectedPlans
         let total = plans.reduce(Space()) { $0 + $1.space }
         let folders = plans.filter(\.movesFolder).count
@@ -555,13 +552,9 @@ private struct DevBatch: View {
                 }.padding(17)
             }
             Hairline()
-            VStack(spacing: 12) {
-                Toggle("I’ve stopped affected builds and checked the selection.", isOn: $dev.acknowledged)
-                    .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
-                PrimaryAction(title: "Move to Trash", destructive: true, symbol: "trash") {
-                    dev.confirmBatch(retention: model.retention)
-                }.disabled(!dev.acknowledged || plans.isEmpty)
-            }.padding(17)
+            DevApproval(dev: dev, consent: "I’ve stopped affected builds and checked the selection.") {
+                dev.confirmBatch(retention: model.retention)
+            }
         }
     }
 

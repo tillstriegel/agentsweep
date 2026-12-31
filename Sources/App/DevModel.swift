@@ -439,6 +439,16 @@ final class DevModel {
         page = .confirm
     }
 
+    func cancelConfirmation() {
+        acknowledged = false
+        switch page {
+        case .batchConfirm(let kind): page = .batch(kind)
+        case .confirm:
+            if let plan { page = plan.selectedFiles == nil ? .detail(plan.item) : .contents }
+        default: break
+        }
+    }
+
     func confirm(retention: Retention) {
         guard case .confirm = page, let plan, acknowledged, task == nil,
               retention == plan.retention, plan.roots == roots else { return }

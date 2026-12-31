@@ -306,6 +306,7 @@ struct Preview {
                                 proof: .manager(copy, executable: "simulated")))
             dev.showConfirmation()
             try render("prune")
+            try render("prune-small", height: 360)
             dev.close()
             dev.page = .folders
             try render("folders")

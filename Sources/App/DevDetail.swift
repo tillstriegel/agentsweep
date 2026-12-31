@@ -291,17 +291,46 @@ struct SelectedFilePaths: View {
     }
 }
 
+struct DevApproval: View {
+    @Bindable var dev: DevModel
+    let consent: String
+    var irreversible = false
+    let confirm: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                if irreversible {
+                    Label("This bypasses Trash and can’t be undone.", systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                Toggle(consent, isOn: $dev.acknowledged)
+                    .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(irreversible ? 12 : 0)
+            .background(Color.orange.opacity(irreversible ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 10))
+            HStack(spacing: 12) {
+                Button("Cancel", action: dev.cancelConfirmation).controlSize(.large).keyboardShortcut(.cancelAction)
+                PrimaryAction(title: irreversible ? "Prune verified cache" : "Move to Trash", destructive: true,
+                              symbol: irreversible ? "exclamationmark.triangle" : "trash", action: confirm)
+                    .disabled(!dev.acknowledged || (dev.plan == nil && dev.selected.isEmpty))
+            }
+        }.padding(16)
+    }
+}
+
 struct DevConfirmation: View {
     let model: SweepModel
     let plan: DevPlan
 
     var body: some View {
-        @Bindable var dev = model.development
+        let dev = model.development
         VStack(spacing: 0) {
-            PageHeader("Confirm cleanup", back: { dev.acknowledged = false; dev.page = .detail(plan.item) })
+            PageHeader("Confirm cleanup", back: dev.cancelConfirmation)
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
                         Text(title).font(.system(size: 21, weight: .semibold))
                         Text(plan.item.displayPath).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
                     }
@@ -313,25 +342,18 @@ struct DevConfirmation: View {
                             Text("~/" + reference).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
                         }
                     }
-                    Hairline()
-                    if plan.irreversible {
-                        Label("This action bypasses Trash and cannot be undone.", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
-                    } else {
+                    if !plan.irreversible {
+                        Hairline()
                         Text("You can restore this selection from Trash. It still uses disk space until you empty Trash yourself.").hint()
                     }
-                    Toggle(isOn: $dev.acknowledged) {
-                        Text(plan.irreversible ? "I’ve closed affected tools and approve permanent removal of this verified cache data." :
-                             "I’ve stopped affected builds and checked the recovery inputs.")
-                            .fixedSize(horizontal: false, vertical: true)
-                    }.toggleStyle(.checkbox)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(19)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 12)
             }
             Hairline()
-            PrimaryAction(title: plan.irreversible ? "Prune verified cache" : "Move to Trash", destructive: true,
-                          symbol: plan.irreversible ? "exclamationmark.triangle" : "trash") {
+            DevApproval(dev: dev, consent: plan.irreversible ?
+                        "I’ve closed affected tools and approve permanent removal of this verified cache data." :
+                        "I’ve stopped affected builds and checked the recovery inputs.", irreversible: plan.irreversible) {
                 dev.confirm(retention: model.retention)
-            }.disabled(!dev.acknowledged).padding(17)
+            }
         }
     }
 

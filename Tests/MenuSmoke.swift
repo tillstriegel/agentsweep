@@ -198,6 +198,12 @@ struct MenuSmoke {
             guard case .batch(nil) = dev.page, !dev.acknowledged, dev.selectedPlans == mixed.plans else {
                 print("FAIL  Back must clear consent and keep the selection"); exit(1)
             }
+            try await click(190, content.bounds.height - 34)
+            dev.acknowledged = true
+            try await click(51, content.bounds.height - 34)
+            guard case .batch(nil) = dev.page, !dev.acknowledged, dev.selectedPlans == mixed.plans else {
+                print("FAIL  Cancel must return to the review and clear consent"); exit(1)
+            }
             try await click(22, 23)
             guard case .overview = dev.page, dev.selected.isEmpty else { print("FAIL  Exit review"); exit(1) }
             print("PASS  Dashboard review, verified selections, consent, changed age and Back")
@@ -255,6 +261,12 @@ struct MenuSmoke {
             dev.applyFiles(choice.selectedFiles!)
             guard case .confirm = dev.page, dev.plan == choice, !dev.acknowledged else {
                 print("FAIL  A single location must confirm only the chosen files"); exit(1)
+            }
+            dev.acknowledged = true
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(51, content.bounds.height - 34)
+            guard case .contents = dev.page, dev.plan == choice, !dev.acknowledged else {
+                print("FAIL  Cancel must reopen the individual choices and clear consent"); exit(1)
             }
             dev.close()
             dev.preview(verified)
