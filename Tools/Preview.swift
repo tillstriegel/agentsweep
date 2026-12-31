@@ -268,10 +268,24 @@ struct Preview {
             dev.close()
             let mixed = mixedReview(sample)
             dev.previewBatch(mixed.plans, all: true, excluded: mixed.kept)
-            dev.selected = Set(mixed.plans.filter { $0.item.kind != .node }.map(\.item.path))
+            dev.select(mixed.plans.filter { $0.item.kind != .node }, include: true)
             try render("batch")
             try render("batch-small", height: 360)
-            dev.selected.insert(sample.items[0].path)
+            if let entry = mixed.plans.first(where: { $0.item.kind == .swift }),
+               case .files(let files) = entry.proof {
+                dev.inspect(entry)
+                try render("project-files")
+                try render("project-files-small", height: 360)
+                dev.applyFiles(Set(files.prefix(2).map(\.path)))
+                try render("project-subset")
+                if let subset = dev.selected[entry.item.id] {
+                    dev.select([subset], include: true, replacing: true)
+                    dev.reviewSelection()
+                    try render("subset-confirm")
+                    dev.page = .batch(nil)
+                }
+            }
+            dev.select(mixed.plans, include: true)
             try render("batch-folders")
             dev.reviewSelection()
             try render("batch-confirm")

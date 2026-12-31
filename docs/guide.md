@@ -36,12 +36,16 @@ Closing a review or changing its age locks history again. Changing the age does 
 1. Open **Development**. The first scan checks [common project and tool folders](../Sources/Development/Development.swift) in your home folder. You can close the panel during measurement. Select **Scan folders** to add a local project directory or enable **Repeat with agent scans**. Removing a location from the list only changes the scan settings.
 2. Select **Review cleanup** at the bottom to check all types. If the scan is still running, choose **Review cleanup after scan**. To limit the review, open one type and filter by project or path. The dashboard measures all files, including protected files. Some locations appear in both tabs.
 3. Inspect and select verified locations as results appear. **Select all** includes only the results already verified. Choose **Pause** or **Continue** to pause the remaining checks. On the review screen, **Resume checks** keeps your choices and checks the remaining locations. Closing the panel clears your selection. A read-only check can finish in the background.
-4. Open a row to inspect the exact files or whole folder and its recovery instructions. Choose **Add to selection** to include it. When both files and whole folders qualify, **Select files only** selects the verified files and clears all whole folders. For example, **Bytecode only** leaves the virtual environment and its source files in place.
+4. Open a row to inspect a whole folder or choose individual files. For a folder, use **Add to selection**. For files, filter by name or path, check the files you want, then choose **Apply selection**. **Select shown** changes only the visible results. The back arrow discards unsaved choices.
 5. Open **Kept on disk** for the reasons other locations did not qualify. If no items qualify, the reasons appear automatically. You can change the minimum age and choose **Check again**, or choose **Review all types** from an empty category.
 6. Close the affected tools. Choose **Continue**, check the paths and amount, acknowledge the selection and select **Move to Trash**. AgentSweep repeats the checks and skips changed items. **Stop cleanup** leaves anything already moved in Trash.
 7. Check the result for moved, changed, failed and unchecked files. **Show Trash** opens Finder so you can move files back. Choose **Done** to return without another Development scan, or **Scan again** for new measurements.
 
 Some folders still require a matching local copy. AgentSweep checks up to 12 possible matches per location. You can also open a location and select **Choose a separate rebuild…**. Choose the corresponding output directory from an independent clean build, such as a second project's `node_modules`. Keep that copy until you have checked your rebuilt project.
+
+**Select files only** leaves whole folders out of the selection. It keeps any file selections you narrowed and adds the other verified files. **Select all** includes whole folders and all verified files. The panel shows how many whole folders are selected before you confirm. When you select part of a location, open **Selected files** at confirmation to check the exact paths.
+
+When checking one location on its own, use **Choose from** to pick files, then **Review selected files** to confirm the amount. AgentSweep checks the original evidence for the entire location again. If it has changed, the app skips the location.
 
 ### Skip a project or cache
 

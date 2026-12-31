@@ -153,16 +153,33 @@ struct MenuSmoke {
             }
             try await click(145, 301)
             guard case .contents = dev.page else { print("FAIL  Inspect verified files"); exit(1) }
+            let modules = dev.plan!
+            precondition(modules.item.kind == .swift)
+            try await click(24, 219)
+            try await click(82, 77)
+            guard let filter = window.firstResponder as? NSTextView else {
+                print("FAIL  Focus verified file filter"); exit(1)
+            }
+            filter.insertText("Swift-2.", replacementRange: filter.selectedRange())
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(54, 110)
             try await click(189, content.bounds.height - 34)
-            guard case .batch(nil) = dev.page, dev.selected.count == 2 else {
-                print("FAIL  Add verified files and keep the existing selection"); exit(1)
+            guard case .batch(nil) = dev.page, dev.selected.count == 2,
+                  let choice = dev.selected[modules.item.path], choice.space.count == 2,
+                  choice.selectedFiles?.map({ ($0 as NSString).lastPathComponent }).sorted() == ["Swift-1.swiftmodule", "Swift-2.swiftmodule"]
+            else {
+                print("FAIL  Add shown files without changing hidden choices"); exit(1)
             }
             try await click(265, 80)
             let individualFiles = mixed.plans.filter { if case .files = $0.proof { true } else { false } }
-            guard dev.selectedPlans == individualFiles, dev.selectedPlans.count == 5,
-                  dev.selectedPlans.reduce(0, { $0 + $1.space.count }) == 500 else {
-                print("FAIL  Select files only must leave whole folders out"); exit(1)
+            guard dev.selectedPlans == individualFiles.map({ $0 == modules ? choice : $0 }),
+                  dev.selectedPlans.reduce(0, { $0 + $1.space.count }) == 494 else {
+                print("FAIL  Select files only must preserve exclusions and leave whole folders out"); exit(1)
             }
+            try await click(145, 301)
+            try await click(189, content.bounds.height - 34)
+            precondition(dev.selected[modules.item.path] == choice)
+            print("PASS  Filter, pick, apply and reopen individual development files")
             try await click(355, 80)
             guard dev.selectedPlans == mixed.plans, dev.selected.count == mixed.plans.count else {
                 print("FAIL  Select all must only include verified locations")
@@ -202,7 +219,7 @@ struct MenuSmoke {
             }
             dev.sampleReview = nil
             dev.previewBatch(Array(mixed.plans.prefix(2)), all: true, checkingType: .bytecode)
-            dev.selected.insert(mixed.plans[0].item.path)
+            dev.select([mixed.plans[0]], include: true)
             dev.inspect(mixed.plans[0])
             precondition(dev.checking && dev.plan == mixed.plans[0])
             dev.leaveItem(mixed.plans[0].item)
@@ -211,7 +228,7 @@ struct MenuSmoke {
             dev.close()
             guard case .batch(nil) = dev.page, dev.checking, dev.selected.isEmpty, !dev.acknowledged, dev.plan == nil
             else { print("FAIL  Closing inspected files did not clear consent"); exit(1) }
-            dev.selected.insert(mixed.plans[0].item.path)
+            dev.select([mixed.plans[0]], include: true)
             dev.reviewSelection()
             guard case .batchConfirm(nil) = dev.page, !dev.checking, dev.selectedPlans == [mixed.plans[0]] else {
                 print("FAIL  Continue with the checked subset only"); exit(1)
@@ -231,6 +248,15 @@ struct MenuSmoke {
             dev.showConfirmation()
             guard case .detail = dev.page else { print("FAIL  Unverified confirmation"); exit(1) }
             let verified = Preview.developmentPlan(sample)
+            dev.preview(modules)
+            dev.page = .contents
+            dev.applyFiles(["outside-the-proof"])
+            guard case .contents = dev.page else { print("FAIL  Unverified file accepted"); exit(1) }
+            dev.applyFiles(choice.selectedFiles!)
+            guard case .confirm = dev.page, dev.plan == choice, !dev.acknowledged else {
+                print("FAIL  A single location must confirm only the chosen files"); exit(1)
+            }
+            dev.close()
             dev.preview(verified)
             dev.showConfirmation()
             dev.confirm(retention: model.retention)
@@ -250,7 +276,7 @@ struct MenuSmoke {
             let matches = Preview.batch()
             dev.previewBatch(matches)
             precondition(dev.selected.isEmpty)
-            dev.selected.insert(matches[0].item.path)
+            dev.select([matches[0]], include: true)
             dev.inspect(matches[0])
             dev.leaveContents(matches[0].item)
             precondition(dev.selectedPlans == [matches[0]] && dev.plan == nil)

@@ -154,6 +154,71 @@ struct SelectionBox: View {
     }
 }
 
+struct FileFilter: View {
+    @Binding var query: String
+    let matches: Int
+    let checked: Int
+    let caption: String
+    let toggle: (Bool) -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Filter by file name or path", text: $query).textFieldStyle(.plain)
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear filter")
+                }
+            }
+            .padding(8).background(Theme.subtle, in: RoundedRectangle(cornerRadius: 8))
+            HStack {
+                Button(checked == matches ? "Deselect shown" : "Select shown") {
+                    toggle(checked != matches)
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.teal).disabled(matches == 0)
+                Spacer()
+                Text(caption).foregroundStyle(.secondary)
+            }
+            .font(.system(size: 12))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        Hairline()
+    }
+}
+
+struct FileSelectionRow: View {
+    let model: SweepModel
+    let path: String
+    let fingerprint: Fingerprint
+    let selected: Bool
+    let toggle: (Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: 7) {
+            SelectionBox(count: selected ? 1 : 0, total: 1, label: path, toggle: toggle)
+            VStack(alignment: .leading, spacing: 3) {
+                Text((path as NSString).lastPathComponent)
+                    .font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Text("~/" + (path as NSString).deletingLastPathComponent)
+                    .lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Text(fingerprint.modified.formatted(date: .abbreviated, time: .shortened))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(sizeText(fingerprint.bytes)).fontWeight(.medium)
+                }
+            }
+            .font(.system(size: 11))
+            .help("~/" + path)
+            IconButton(symbol: "folder", label: "Show in Finder") { model.reveal(path) }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        Hairline().padding(.leading, 43)
+    }
+}
+
 struct FilesView: View {
     let model: SweepModel
     let review: Review
@@ -166,58 +231,20 @@ struct FilesView: View {
         let chosen = group.items.filter { review.selection.contains($0.id) }.space
         VStack(spacing: 0) {
             PageHeader(group.id.agent.rawValue + " · " + group.id.title, back: { model.screen = .review })
-            VStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Filter by file name or path", text: $query).textFieldStyle(.plain)
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear filter")
-                    }
-                }
-                .padding(8).background(Theme.subtle, in: RoundedRectangle(cornerRadius: 8))
-                HStack {
-                    Button(checked.count == matching.count ? "Deselect shown" : "Select shown") {
-                        model.select(matching, checked.count != matching.count)
-                    }
-                    .buttonStyle(.plain).foregroundStyle(Theme.teal).disabled(matching.isEmpty)
-                    Spacer()
-                    Text("\(fileCount(matching.count)) · Largest first").foregroundStyle(.secondary)
-                }
-                .font(.system(size: 12))
+            FileFilter(query: $query, matches: matching.count, checked: checked.count,
+                       caption: "\(fileCount(matching.count)) · Largest first") {
+                model.select(matching, $0)
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            Hairline()
             if matching.isEmpty {
                 Placeholder(symbol: "magnifyingglass", title: "No matches", message: "Try a different file name or path.")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(matching) { item in
-                            let selected = review.selection.contains(item.id)
-                            HStack(spacing: 7) {
-                                SelectionBox(count: selected ? 1 : 0, total: 1, label: item.subpath) {
-                                    model.select([item], $0)
-                                }
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.subpath.split(separator: "/").last.map(String.init) ?? item.subpath)
-                                        .font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                                    Text("~/" + (item.id as NSString).deletingLastPathComponent)
-                                        .lineLimit(1).truncationMode(.middle)
-                                        .foregroundStyle(.secondary)
-                                    HStack {
-                                        Text(item.fingerprint.modified.formatted(date: .abbreviated, time: .shortened))
-                                            .foregroundStyle(.secondary)
-                                        Spacer()
-                                        Text(sizeText(item.bytes)).fontWeight(.medium)
-                                    }
-                                }
-                                .font(.system(size: 11))
-                                .help("~/" + item.id)
-                                IconButton(symbol: "folder", label: "Show in Finder") { model.reveal(item.id) }
+                            FileSelectionRow(model: model, path: item.id, fingerprint: item.fingerprint,
+                                             selected: review.selection.contains(item.id)) {
+                                model.select([item], $0)
                             }
-                            .padding(.horizontal, 12).padding(.vertical, 10)
-                            Hairline().padding(.leading, 43)
                         }
                     }
                 }

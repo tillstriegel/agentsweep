@@ -35,7 +35,7 @@ final class DevModel {
     private var scope: DevKind?
     private var reviewRetention: Retention?
     private var reviewItems: [DevArtifact] = []
-    var selected = Set<String>()
+    private(set) var selected: [String: DevPlan] = [:]
     private(set) var roots: DevRoots
     var autoScan: Bool {
         didSet { defaults?.set(autoScan, forKey: "devAutoScan") }
@@ -140,7 +140,7 @@ final class DevModel {
         case .executing, .result: return
         case _ where check == .batch:
             // A long read-only check can finish with the panel closed. Never keep consent.
-            selected = []
+            selected = [:]
             acknowledged = false
             plan = nil
             page = .batch(scope)
@@ -221,7 +221,7 @@ final class DevModel {
         reviewItems = []
         scope = nil
         batchCount = 0
-        selected = []
+        selected = [:]
         acknowledged = false
         checkedKind = nil
     }
@@ -359,7 +359,8 @@ final class DevModel {
         guard self.number == number else { return }
         task = nil
         check = nil
-        selected.formIntersection(result.plans.map(\.item.id))
+        let available = Set(result.plans.map(\.item.id))
+        selected = selected.filter { available.contains($0.key) }
         updateBatch(result)
     }
 
@@ -392,7 +393,28 @@ final class DevModel {
         else { page = .detail(item) }
     }
 
-    var selectedPlans: [DevPlan] { batch.filter { selected.contains($0.item.path) } }
+    var selectedPlans: [DevPlan] { batch.compactMap { selected[$0.item.id] } }
+
+    func select(_ entries: [DevPlan], include: Bool, replacing: Bool = false) {
+        acknowledged = false
+        var choices = replacing ? [:] : selected
+        for entry in entries { choices[entry.item.id] = include ? entry : nil }
+        selected = choices
+    }
+
+    func applyFiles(_ paths: Set<String>) {
+        guard case .contents = page, let plan, case .files = plan.proof else { return }
+        let choice = plan.selectingFiles(paths)
+        guard paths.isEmpty || choice != nil else { return }
+        acknowledged = false
+        if batch.contains(plan) {
+            selected[plan.item.id] = choice
+            leaveItem(plan.item)
+        } else if let choice {
+            self.plan = choice
+            page = .confirm
+        }
+    }
 
     func reviewSelection() {
         guard case .batch(let kind) = page, !selectedPlans.isEmpty else { return }
@@ -406,6 +428,7 @@ final class DevModel {
         let chosen = selectedPlans
         guard kind == scope, chosen.count == selected.count,
               chosen.allSatisfy({ kind == nil || $0.item.kind == kind }),
+              batch.allSatisfy({ selected[$0.item.id]?.matches($0) ?? true }),
               DevBatchReview.canConfirm(chosen, retention: retention, roots: roots) else { return }
         execute(chosen)
     }

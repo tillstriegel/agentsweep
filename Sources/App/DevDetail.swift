@@ -104,9 +104,10 @@ struct DevDetail: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }.buttonStyle(.plain).foregroundStyle(Theme.teal)
             }
-            if case .files = plan.proof {
-                Button("Inspect \(fileCount(plan.space.count))") { dev.page = .contents }
-                    .buttonStyle(.plain).foregroundStyle(Theme.teal)
+            if case .files(let files) = plan.proof {
+                Button(plan.selectedFiles == nil ? "Choose from \(fileCount(files.count))" : "Edit selected files") {
+                    dev.page = .contents
+                }.buttonStyle(.plain).foregroundStyle(Theme.teal)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(15).card()
         if case .folder = plan.proof, plan.reference != nil {
@@ -156,7 +157,8 @@ extension DevPlan {
 
     var summary: String {
         switch proof {
-        case .files:
+        case .files(let files):
+            if selectedFiles != nil { return "\(space.count.formatted()) of \(fileCount(files.count))" }
             let count = fileCount(space.count)
             switch item.kind {
             case .environment: return "Bytecode only · " + count
@@ -196,48 +198,94 @@ private struct DevSelectionAction: View {
     let plan: DevPlan
 
     var body: some View {
-        let included = dev.selected.contains(plan.item.id)
+        let included = dev.selected[plan.item.id] != nil
         PrimaryAction(title: included ? "Remove from selection" : "Add to selection", detail: sizeText(plan.space.bytes)) {
-            if included { dev.selected.remove(plan.item.id) }
-            else { dev.selected.insert(plan.item.id) }
+            dev.select([plan], include: !included)
             dev.leaveItem(plan.item)
         }
     }
 }
 
 struct DevContents: View {
-    let dev: DevModel
+    let model: SweepModel
     let plan: DevPlan
+    private var dev: DevModel { model.development }
+    @State private var query = ""
+    @State private var picked = Set<String>()
 
     var body: some View {
-        VStack(spacing: 0) {
-            PageHeader("Verified files", back: { dev.leaveContents(plan.item) }) {
-                Text(sizeText(plan.space.bytes)).fontWeight(.medium)
-            }
-            if case .files(let files) = plan.proof {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        Text(plan.item.displayPath).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
-                        Text(plan.explanation).hint()
-                        if let path = plan.reference { Text("Keep ~/" + path).hint() }
-                        Hairline()
-                        ForEach(files, id: \.path) { file in
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(String(file.path.dropFirst(plan.item.path.count + 1)))
-                                    .font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
-                                Text(sizeText(file.fingerprint.bytes) + " · " +
-                                     file.fingerprint.modified.formatted(date: .abbreviated, time: .shortened)).hint()
-                            }
-                            Hairline()
-                        }
-                    }.padding(17)
+        if case .files(let files) = plan.proof {
+            let inBatch = dev.batch.contains(plan)
+            let existing = inBatch ? dev.selected[plan.item.id] : plan
+            let matching = query.isEmpty ? files : files.filter { $0.path.localizedCaseInsensitiveContains(query) }
+            let checked = matching.lazy.filter { picked.contains($0.path) }.count
+            let choice = plan.selectingFiles(picked)
+            let removing = inBatch && existing != nil && picked.isEmpty
+            let action = inBatch ? "Apply selection" : "Review selected files"
+            VStack(spacing: 0) {
+                PageHeader("Verified files", back: { dev.leaveContents(plan.item) }) {
+                    Text(plan.item.kind.rawValue).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
+                FileFilter(query: $query, matches: matching.count, checked: checked,
+                           caption: fileCount(matching.count)) { include in
+                    if include { picked.formUnion(matching.map(\.path)) }
+                    else { picked.subtract(matching.map(\.path)) }
+                }
+                if matching.isEmpty {
+                    Placeholder(symbol: "magnifyingglass", title: "No matches", message: "Try a different file name or path.")
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            DisclosureGroup("How to rebuild") {
+                                Text(plan.explanation).hint()
+                                if let path = plan.reference { Text("Keep ~/" + path).hint() }
+                            }.padding(14)
+                            Hairline()
+                            ForEach(matching, id: \.path) { file in
+                                FileSelectionRow(model: model, path: file.path, fingerprint: file.fingerprint,
+                                                 selected: picked.contains(file.path)) { include in
+                                    if include { picked.insert(file.path) }
+                                    else { picked.remove(file.path) }
+                                }
+                            }
+                        }
+                    }.id(query)
+                }
+                Hairline()
+                VStack(spacing: 9) {
+                    HStack {
+                        Text("\(fileCount(picked.count)) selected")
+                        Spacer()
+                        Text(sizeText(choice?.space.bytes ?? 0)).fontWeight(.semibold)
+                    }.font(.system(size: 12)).monospacedDigit()
+                    PrimaryAction(title: removing ? "Remove from selection" : action) {
+                        dev.applyFiles(picked)
+                    }.disabled(choice == nil && !removing)
+                }.padding(16)
             }
-            Hairline()
-            if dev.batch.contains(plan) {
-                DevSelectionAction(dev: dev, plan: plan).padding(17)
-            } else {
-                PrimaryAction(title: "Back to details") { dev.leaveContents(plan.item) }.padding(17)
+            .onAppear {
+                if let existing { picked = existing.selectedFiles ?? Set(files.map(\.path)) }
+            }
+        }
+    }
+}
+
+struct SelectedFilePaths: View {
+    let plan: DevPlan
+    @State private var expanded = false
+
+    var body: some View {
+        if let paths = plan.selectedFiles {
+            DisclosureGroup("Selected files", isExpanded: $expanded) {
+                if expanded {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(paths.sorted(), id: \.self) { path in
+                            Text(String(path.dropFirst(plan.item.path.count + 1)))
+                                .font(.system(size: 12, design: .monospaced))
+                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
             }
         }
     }
@@ -257,6 +305,7 @@ struct DevConfirmation: View {
                         Text(title).font(.system(size: 21, weight: .semibold))
                         Text(plan.item.displayPath).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
                     }
+                    SelectedFilePaths(plan: plan)
                     Text(plan.explanation).hint()
                     if let reference = plan.reference {
                         VStack(alignment: .leading, spacing: 5) {

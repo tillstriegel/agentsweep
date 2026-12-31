@@ -17,7 +17,7 @@ struct DevView: View {
             } else { dashboard }
         case .detail(let item): DevDetail(model: model, item: item)
         case .contents:
-            if let plan = dev.plan { DevContents(dev: dev, plan: plan) }
+            if let plan = dev.plan { DevContents(model: model, plan: plan) }
         case .confirm:
             if let plan = dev.plan { DevConfirmation(model: model, plan: plan) }
         case .executing:
@@ -340,6 +340,7 @@ private struct DevBatch: View {
     private var review: some View {
         let plans = dev.batch
         let chosen = dev.selectedPlans
+        let allSelected = chosen.count == plans.count && chosen.allSatisfy { $0.selectedFiles == nil }
         let total = chosen.reduce(Space()) { $0 + $1.space }
         let folders = chosen.filter(\.movesFolder).count
         let groups = Dictionary(grouping: plans, by: \.item.kind)
@@ -374,17 +375,18 @@ private struct DevBatch: View {
                             Spacer()
                             if plans.contains(where: \.movesFolder) && plans.contains(where: { !$0.movesFolder }) {
                                 Button("Select files only") {
-                                    dev.selected = Set(plans.filter { !$0.movesFolder }.map(\.item.id))
+                                    let files = plans.filter { !$0.movesFolder }.map { dev.selected[$0.item.id] ?? $0 }
+                                    dev.select(files, include: true, replacing: true)
                                 }.buttonStyle(.plain).foregroundStyle(Theme.teal)
-                                    .help("Select verified files and leave whole folders out.")
+                                    .help("Keep your file choices, add other verified files and leave whole folders out.")
                             }
-                            Button(dev.selected.count == plans.count ? "Clear all" : "Select all") {
-                                dev.selected = dev.selected.count == plans.count ? [] : Set(plans.map(\.item.path))
+                            Button(allSelected ? "Clear all" : "Select all") {
+                                dev.select(plans, include: !allSelected, replacing: true)
                             }.buttonStyle(.plain).foregroundStyle(Theme.teal)
                         }
                         Text(dev.checking
                              ? "Checks continue while you inspect results. Choose Continue to pause and review your selection."
-                             : "Select what to move to Trash. Open a row to see which files qualify and how to restore them.").hint()
+                             : "Select what to move to Trash. Open a row to choose individual files or check how to rebuild a folder.").hint()
                         ForEach(kinds, id: \.self) { type in
                             if let entries = groups[type] { readyGroup(entries) }
                         }
@@ -440,14 +442,14 @@ private struct DevBatch: View {
 
     @ViewBuilder private func readyGroup(_ plans: [DevPlan]) -> some View {
         let kind = plans[0].item.kind
-        let ids = Set(plans.map(\.item.id))
-        let count = dev.selected.intersection(ids).count
+        let choices = plans.compactMap { dev.selected[$0.item.id] }
+        let selected = choices.reduce(Space()) { $0 + $1.space }
         let total = plans.reduce(Space()) { $0 + $1.space }
+        let partial = selected.count > 0 && selected.count < total.count
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                SelectionBox(count: count, total: plans.count, label: "Include \(kind.rawValue)") { include in
-                    if include { dev.selected.formUnion(ids) }
-                    else { dev.selected.subtract(ids) }
+                SelectionBox(count: selected.count, total: total.count, label: "Include \(kind.rawValue)") { include in
+                    dev.select(plans, include: include)
                 }
                 Button {
                     if plans.count == 1 { dev.inspect(plans[0]) }
@@ -457,11 +459,12 @@ private struct DevBatch: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(kind.rawValue).fontWeight(.medium)
-                            Text(selectionSummary(plans, count: count))
+                            Text(partial ? "\(selected.count.formatted()) of \(fileCount(total.count)) selected" :
+                                    selectionSummary(plans, count: choices.count))
                                 .font(.system(size: 11)).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 3)
-                        Text(sizeText(total.bytes)).monospacedDigit()
+                        Text(sizeText(partial ? selected.bytes : total.bytes)).monospacedDigit()
                         Image(systemName: expanded.contains(kind) ? "chevron.down" : "chevron.right")
                             .font(.caption).foregroundStyle(.secondary)
                     }.frame(minHeight: 52).contentShape(Rectangle())
@@ -471,14 +474,12 @@ private struct DevBatch: View {
         if expanded.contains(kind) {
             ForEach(plans, id: \.item.path) { entry in
                 HStack(spacing: 9) {
-                    Toggle("Include \(entry.item.displayPath)", isOn: Binding(
-                        get: { dev.selected.contains(entry.item.path) },
-                        set: { include in
-                            if include { dev.selected.insert(entry.item.path) }
-                            else { dev.selected.remove(entry.item.path) }
-                        }
-                    )).labelsHidden().toggleStyle(.checkbox)
-                    Button { dev.inspect(entry) } label: { row(entry) }.buttonStyle(.plain)
+                    let choice = dev.selected[entry.item.id]
+                    SelectionBox(count: choice?.space.count ?? 0, total: entry.space.count,
+                                 label: "Include \(entry.item.displayPath)") { include in
+                        dev.select([entry], include: include)
+                    }
+                    Button { dev.inspect(entry) } label: { row(choice ?? entry) }.buttonStyle(.plain)
                 }.padding(.horizontal, 12).padding(.vertical, 4)
             }
         }
@@ -546,10 +547,9 @@ private struct DevBatch: View {
                     ForEach(plans, id: \.item.path) { entry in
                         VStack(alignment: .leading, spacing: 8) {
                             row(entry)
-                            if case .folder = entry.proof {
-                                Text(entry.explanation).hint()
-                                if let path = entry.reference { Text("Keep ~/" + path).hint() }
-                            }
+                            SelectedFilePaths(plan: entry)
+                            if entry.movesFolder { Text(entry.explanation).hint() }
+                            if let path = entry.reference { Text("Keep ~/" + path).hint() }
                         }.padding(12).card()
                     }
                 }.padding(17)
