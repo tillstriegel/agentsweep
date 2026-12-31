@@ -26,7 +26,7 @@
 
 ## Find what grew
 
-Click the broom in your menu bar to see the largest sources first. Select a folder to reveal it in Finder, or open **Storage activity** to see how each agent’s disk usage changed over the last 30 days.
+Click the broom in your menu bar to see the largest sources first. Select a folder to reveal it in Finder. Open **Storage activity** and select an agent to see whether its caches, logs and chats, or view-only files grew.
 
 | View | What you can inspect |
 | --- | --- |

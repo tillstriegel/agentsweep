@@ -2,7 +2,8 @@ import AppKit
 import Observation
 
 enum Screen {
-    case overview, development, details(Agent), activity, settings(fromDevelopment: Bool), limits, review, files(ItemGroup.ID)
+    case overview, development, details(Agent, fromActivity: Bool = false), activity
+    case settings(fromDevelopment: Bool), limits, review, files(ItemGroup.ID)
     case confirmation, moving, done(Outcome)
 }
 
@@ -20,6 +21,7 @@ final class SweepModel {
     private(set) var cacheTotal = Space()
     private(set) var change: Int64?
     private(set) var history: UsageHistory
+    var compareDays = false
     private(set) var historySaveFailed = false
     private(set) var scan: AgentScan = .idle
     private(set) var measuringOther = false
@@ -46,6 +48,7 @@ final class SweepModel {
     @ObservationIgnored private var scanNumber = 0
     @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored private var lastAttempt: Date?
+    @ObservationIgnored private var reviewOrigin: Screen = .overview
     #if DEV_PREVIEW
     @ObservationIgnored private(set) var finishSampleScan: ((Inventory?) -> Void)?
     #endif
@@ -64,6 +67,21 @@ final class SweepModel {
         development.scanIfDue(minutes: intervalMinutes)
         if let lastAttempt, -lastAttempt.timeIntervalSinceNow < Double(intervalMinutes) * 60 { return }
         refresh()
+    }
+
+    func showActivity() {
+        compareDays = history.days.count >= 3
+        screen = .activity
+    }
+
+    var activityBaseline: Measurement? {
+        if compareDays { return history.days.count > 1 ? history.days.first : nil }
+        return history.previous
+    }
+
+    var activityMatchesScan: Bool {
+        guard let inventory, !measuringOther, scan != .failed, inventory.incomplete.isEmpty else { return false }
+        return inventory.date == history.days.last?.date
     }
 
     func refresh() {
@@ -175,6 +193,8 @@ final class SweepModel {
 
     func beginReview(agent: Agent? = nil) {
         guard let inventory, moveTask == nil, scan != .failed else { return }
+        if case .details = screen { reviewOrigin = screen }
+        else { reviewOrigin = .overview }
         historyAcknowledged = false
         review = Review(inventory: inventory, agent: agent, retention: retention)
         screen = .review
@@ -191,7 +211,7 @@ final class SweepModel {
     }
 
     func leaveReview() {
-        screen = review?.agent.map(Screen.details) ?? .overview
+        screen = reviewOrigin
         review = nil
         historyAcknowledged = false
     }

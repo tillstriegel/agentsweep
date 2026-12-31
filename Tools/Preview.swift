@@ -291,8 +291,11 @@ struct Preview {
             dev.page = .folders
             try render("folders")
             dev.close()
-            model.screen = .activity
+            model.showActivity()
             try render("activity")
+            model.screen = .details(.codex, fromActivity: true)
+            try render("growth")
+            try render("growth-small", height: 360)
             model.screen = .details(.codex)
             try render("details")
             model.beginReview()

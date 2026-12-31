@@ -71,6 +71,28 @@ struct MenuSmoke {
             firstScan.finishSampleScan?(nil)
             precondition(firstScan.scan == .failed && firstScan.review == nil && firstScan.cacheTotal == Space())
             print("PASS  Cancel, restart and ignore late scans without storing incomplete data")
+            var previous = latest.agents.flatMap(\.locations)
+            let worktrees = previous.firstIndex { $0.source.root == ".codex/worktrees" }!
+            previous[worktrees].usage.other.bytes -= 700_000_000
+            let before = Inventory(date: latest.date.addingTimeInterval(-3600), freeBytes: nil, locations: previous)
+            model.display(before, finished: true)
+            model.display(latest, finished: true)
+            try await click(310, 24)
+            guard case .activity = model.screen, model.activityMatchesScan, !model.compareDays else {
+                print("FAIL  Open current activity"); exit(1)
+            }
+            try await click(120, 270)
+            guard case .details(.codex, true) = model.screen,
+                  model.history.days.last?.changes(for: .codex, since: model.activityBaseline!) == [0, 0, 700_000_000]
+            else { print("FAIL  Inspect the source of growth"); exit(1) }
+            try await click(193, content.bounds.height - 34)
+            guard case .review = model.screen, model.review?.agent == .codex, model.review?.historyEnabled == false
+            else { print("FAIL  Activity opened a different review"); exit(1) }
+            try await click(22, 23)
+            try await click(22, 23)
+            guard case .activity = model.screen, !model.compareDays else { print("FAIL  Return to activity"); exit(1) }
+            try await click(22, 23)
+            print("PASS  Trace growth to categories and review only the chosen source")
             try await click(256, 61)
             guard case .development = model.screen else { print("FAIL  Development tab"); exit(1) }
             try await click(375, 24)

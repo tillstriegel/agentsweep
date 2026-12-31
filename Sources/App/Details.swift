@@ -3,22 +3,27 @@ import SwiftUI
 struct AgentDetails: View {
     let model: SweepModel
     let entry: AgentUsage
+    let fromActivity: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(entry.agent.rawValue) { model.screen = .overview } trailing: {
+            PageHeader(entry.agent.rawValue) { model.screen = fromActivity ? .activity : .overview } trailing: {
                 AgentIcon(agent: entry.agent, size: 25)
             }
-            StorageSummary(usage: entry.usage, partial: model.measuringOther)
-                .padding(.horizontal, 19).padding(.vertical, 15)
-            Hairline()
-            HStack {
-                SectionLabel("Folders and files")
-                Spacer()
-                Text("Show in Finder").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 19).padding(.vertical, 11)
             ScrollView {
+                let before = fromActivity && model.activityMatchesScan ? model.activityBaseline : nil
+                StorageSummary(usage: entry.usage, partial: model.measuringOther,
+                               change: before.map { entry.usage.total.bytes - $0.bytes(for: entry.agent) },
+                               comparisonDate: before?.date,
+                               categoryChanges: before.flatMap { model.history.days.last?.changes(for: entry.agent, since: $0) })
+                    .padding(.horizontal, 19).padding(.vertical, 15)
+                Hairline()
+                HStack {
+                    SectionLabel("Folders and files")
+                    Spacer()
+                    Text("Show in Finder").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 19).padding(.vertical, 11)
                 LazyVStack(spacing: 0) {
                     ForEach(entry.locations) { location in
                         LocationRow(model: model, location: location)

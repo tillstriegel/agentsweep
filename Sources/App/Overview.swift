@@ -34,7 +34,7 @@ struct DashboardHeader: View {
                             .keyboardShortcut("r")
                     }
                 } else {
-                    IconButton(symbol: "chart.xyaxis.line", label: "Storage activity") { model.screen = .activity }
+                    IconButton(symbol: "chart.xyaxis.line", label: "Storage activity") { model.showActivity() }
                     AgentScanButton(model: model)
                 }
                 IconButton(symbol: "gearshape", label: "Settings") {
@@ -183,6 +183,8 @@ struct StorageSummary: View {
     var freeBytes: Int64? = nil
     var partial = false
     var change: Int64? = nil
+    var comparisonDate: Date? = nil
+    var categoryChanges: [Int64]? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
@@ -202,7 +204,12 @@ struct StorageSummary: View {
                             .foregroundStyle(freeBytes < 5_000_000_000 ? Color.orange : .secondary)
                             .help("Available on the home volume at scan time")
                     }
-                    if let change, abs(change) >= 1_000_000 {
+                    if let change, let comparisonDate {
+                        Text(change == 0 ? "No net change" : signedSize(change))
+                            .font(.system(size: 13, weight: .medium)).monospacedDigit()
+                        Text("Since \(comparisonDate.formatted(.dateTime.month(.abbreviated).day().hour().minute()))")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    } else if let change, abs(change) >= 1_000_000 {
                         Text("\(change < 0 ? "−" : "+")\(sizeText(abs(change))) since last scan")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
@@ -210,7 +217,7 @@ struct StorageSummary: View {
             }
 
             StorageChart(labels: ["Caches", "Logs & chats", "View only"],
-                         sizes: [usage.caches.bytes, usage.history.bytes, usage.other.bytes])
+                         sizes: [usage.caches.bytes, usage.history.bytes, usage.other.bytes], changes: categoryChanges)
         }
     }
 }
@@ -218,6 +225,7 @@ struct StorageSummary: View {
 struct StorageChart: View {
     let labels: [String]
     let sizes: [Int64]
+    var changes: [Int64]? = nil
     private let colors = [Theme.cache, Theme.history, Theme.other]
 
     var body: some View {
@@ -239,6 +247,11 @@ struct StorageChart: View {
                         Text(labels[i]).font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     Text(sizeText(sizes[i])).font(.system(size: 13, weight: .semibold)).padding(.leading, 12)
+                    if let changes {
+                        Text(changes[i] == 0 ? "No change" : signedSize(changes[i]))
+                            .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                            .padding(.leading, 12)
+                    }
                 }.accessibilityElement(children: .combine)
             }
         }

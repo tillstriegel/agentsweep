@@ -18,9 +18,11 @@ struct Panel: View {
         case .overview: Overview(model: model)
         case .development: DevView(model: model)
         case .activity: ActivityView(model: model)
-        case .details(let agent):
+        case .details(let agent, let fromActivity):
             if let entry = model.inventory?.agents.first(where: { $0.agent == agent }) {
-                AgentDetails(model: model, entry: entry)
+                AgentDetails(model: model, entry: entry, fromActivity: fromActivity)
+            } else if fromActivity {
+                ActivityView(model: model)
             } else {
                 Overview(model: model)
             }

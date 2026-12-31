@@ -40,6 +40,10 @@ func fileCount(_ count: Int) -> String {
     count == 1 ? "1 file" : "\(count.formatted()) files"
 }
 
+func signedSize(_ value: Int64) -> String {
+    (value < 0 ? "−" : "+") + sizeText(abs(value))
+}
+
 func daysText(_ days: Int) -> String { days == 1 ? "1 day" : "\(days) days" }
 
 struct PrimaryAction: View {
