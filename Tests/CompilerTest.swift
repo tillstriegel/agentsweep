@@ -73,14 +73,14 @@ struct CompilerTest {
         var moves: [String] = []
         let tested = DevCleanup.execute(partial, acknowledged: true, verifier: verifier,
                                         trash: { moves.append($0) }, native: { _ in fatalError() })
-        guard tested.moved.count == 1, moves == [String(bytecode.dropFirst(local.count + 1))] else {
+        guard tested.files.moved.count == 1, moves == [String(bytecode.dropFirst(local.count + 1))] else {
             fatalError("The environment, sources, orphaned files and sourceless modules must stay in place.")
         }
         let selection = review.plans
         var batchMoves: [String] = []
         let batch = DevCleanup.execute(selection, acknowledged: true, verifier: verifier,
                                        trash: { batchMoves.append($0) }, native: { _ in fatalError() })
-        guard batch.moved == review.space && Set(batchMoves) == Set(moves + files.map(\.path)) else {
+        guard batch.files.moved == review.space && Set(batchMoves) == Set(moves + files.map(\.path)) else {
             fatalError("Batch and single-location checks must agree on every file.")
         }
         // A new hard link invalidates only this source, even if its contents did not change.
@@ -88,7 +88,7 @@ struct CompilerTest {
         var stillValid: [String] = []
         let stale = DevCleanup.execute(selection, acknowledged: true, verifier: verifier,
                                        trash: { stillValid.append($0) }, native: { _ in fatalError() })
-        guard stillValid == moves && stale.errors == 1 && stale.moved == partial.space else {
+        guard stillValid == moves && stale.files.changed == 1 && stale.files.moved == partial.space else {
             fatalError("A changed source must be excluded from a mixed selection.")
         }
         print("PASS  A newly shared input blocks only its own files during simulated mixed cleanup.")
@@ -144,11 +144,11 @@ struct CompilerTest {
         var simulated: [String] = []
         let result = DevCleanup.execute(review.plans, acknowledged: true, verifier: verifier,
                                         trash: { simulated.append($0) }, native: { _ in fatalError() })
-        precondition(result.moved == review.space && simulated == files.map(\.path))
+        precondition(result.files.moved == review.space && simulated == files.map(\.path))
         try manager.linkItem(atPath: root + "/checked.py", toPath: root + "/shared.py")
         let changed = DevCleanup.execute(review.plans, acknowledged: true, verifier: verifier,
                                          trash: { _ in fatalError("Expected the plan to change") }, native: { _ in fatalError() })
-        precondition(changed.block == .changed && changed.moved.count == 0)
+        precondition(changed.block == .changed && changed.files.moved.count == 0)
         print("PASS  Both CPython hash modes require exact source and payload matches. Shared inputs block a stale plan.")
     }
 }

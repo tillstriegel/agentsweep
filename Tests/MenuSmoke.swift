@@ -260,23 +260,33 @@ struct MenuSmoke {
             dev.acknowledged = true
             dev.confirmBatch(retention: model.retention)
             try await Task.sleep(for: .milliseconds(300))
-            guard case .result(let bulk) = dev.page, bulk.moved == matches[0].space else {
+            guard case .result(let bulk) = dev.page, bulk.files.moved == matches[0].space else {
                 print("FAIL  Simulated batch included unselected data")
                 exit(1)
             }
             print("PASS  Batch starts empty, preserves selection and processes only checked files")
-            dev.page = .overview
+            try await click(48, content.bounds.height - 34)
+            guard case .overview = dev.page, dev.scanStatus == nil, dev.inventory == nil else {
+                print("FAIL  Done should return without another development scan"); exit(1)
+            }
+            model.finishSampleScan?(Preview.example())
             dev.preview(verified)
             dev.showConfirmation()
             dev.acknowledged = true
             dev.confirm(retention: model.retention)
             try await Task.sleep(for: .milliseconds(300))
-            guard case .result(let receipt) = dev.page, receipt.moved == verified.space else {
+            guard case .result(let receipt) = dev.page, receipt.files.moved == verified.space else {
                 print("FAIL  Simulated development action")
                 exit(1)
             }
             print("PASS  Development tab, group and project controls, no unverified actions, consent and simulated move")
-            dev.page = .overview
+            try await click(204, content.bounds.height - 34)
+            guard case .overview = dev.page, dev.scanStatus != nil else {
+                print("FAIL  Scan again should request a fresh development scan"); exit(1)
+            }
+            dev.previewScan(sample)
+            model.finishSampleScan?(Preview.example())
+            print("PASS  Development results offer Done and Scan again as separate actions")
             model.screen = .overview
             model.beginReview()
             model.setHistory(true)

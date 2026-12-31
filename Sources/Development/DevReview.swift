@@ -179,8 +179,7 @@ struct DevVerifier {
 }
 
 struct DevOutcome: Sendable {
-    var moved = Space()
-    var errors = 0
+    var files = Outcome()
     var block: ReviewBlock?
     var toolFinished = false
     var toolUnconfirmed = false
@@ -208,22 +207,28 @@ enum DevCleanup {
                 for entry in chunk {
                     if Task.isCancelled { result.block = .cancelled; break }
                     guard checked.contains(entry), case .files(let files) = entry.proof else {
-                        result.errors += entry.space.count
+                        result.files.changed += entry.space.count
                         continue
                     }
                     moveFiles(files, on: verifier.disk, trash: trash, progress: progress, into: &result)
                 }
                 remaining = remaining.dropFirst(chunk.count)
             } else {
-                let offset = result.moved.count + result.errors
+                let offset = result.files.processed
                 let partial = execute(first, acknowledged: acknowledged, verifier: verifier,
                                       trash: trash, native: native) { progress(offset + $0) }
-                result.moved = result.moved + partial.moved
+                result.files.moved = result.files.moved + partial.files.moved
+                result.files.failures += partial.files.failures
+                result.files.changed += partial.files.changed
                 if partial.block == .cancelled { result.block = .cancelled; break }
-                result.errors += partial.block == nil ? partial.errors : first.space.count
+                if partial.block != nil { result.files.changed += first.space.count }
                 remaining = remaining.dropFirst()
             }
-            progress(result.moved.count + result.errors)
+            progress(result.files.processed)
+        }
+        if result.block == .cancelled {
+            let total = plans.reduce(0) { $0 + $1.space.count }
+            result.files.stopped = total - result.files.processed
         }
         return result
     }
@@ -256,14 +261,17 @@ enum DevCleanup {
                       info.st_mode & S_IFMT == S_IFDIR else { throw ReviewBlock.changed }
                 do {
                     try trash(checked.item.path)
-                    result.moved = checked.space
-                } catch { result.errors = 1 }
+                    result.files.moved = checked.space
+                } catch { result.files.failures = checked.space.count }
             case .files(let files):
                 moveFiles(files, on: disk, trash: trash, progress: progress, into: &result)
             }
         } catch is CancellationError { result.block = .cancelled }
         catch let reason as ReviewBlock { result.block = reason }
         catch { result.block = .unavailable }
+        if result.block == .cancelled {
+            result.files.stopped = plan.space.count - result.files.processed
+        }
         return result
     }
 
@@ -271,18 +279,19 @@ enum DevCleanup {
                                   progress: (Int) -> Void, into result: inout DevOutcome) {
         for file in files {
             if Task.isCancelled { result.block = .cancelled; return }
+            defer {
+                if result.files.processed % 20 == 1 { progress(result.files.processed) }
+            }
             guard file.inputUnchanged(on: disk),
                   let info = disk.metadata(file.path), Fingerprint.eligible(info) == file.fingerprint,
                   !DeveloperDisk.protected(info) else {
-                result.errors += 1
+                result.files.changed += 1
                 continue
             }
             do {
                 try trash(file.path)
-                result.moved.add(file.fingerprint.bytes)
-            } catch { result.errors += 1 }
-            let processed = result.moved.count + result.errors
-            if processed % 20 == 1 { progress(processed) }
+                result.files.moved.add(file.fingerprint.bytes)
+            } catch { result.files.failures += 1 }
         }
     }
 }

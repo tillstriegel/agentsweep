@@ -43,7 +43,7 @@ struct DevTests {
         } catch { fatalError("Line \(line) • \(error)") }
     }
 
-    static func main() throws {
+    static func main() async throws {
         try discovery()
         try skippedFolders()
         recoveryPaths()
@@ -53,7 +53,7 @@ struct DevTests {
         try git()
         try caches()
         try localInstall()
-        try generatedPacks()
+        try await Task { try generatedPacks() }.value
         try docker()
         print("PASS  Development checks. No system cleanup adapters were linked.")
     }
@@ -256,11 +256,15 @@ struct DevTests {
             var calls: [String] = []
             let outcome = DevCleanup.execute(plan, acknowledged: true, verifier: verifier, trash: { calls.append($0) },
                                              native: { _ in fatalError("Unexpected native action") })
-            check(calls == [item.path] && outcome.moved == plan.space, "Move only exact verified folder")
+            check(calls == [item.path] && outcome.files.moved == plan.space, "Move only exact verified folder")
             blocked(.sameTree) { _ = try verifier.verify(item, reference: item.path) }
         }
         let item = projects.first { $0.kind == .node }!
         let plan = try verifier.findMatch(item, in: scan.items)
+        let failed = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
+                                        trash: { _ in throw TestError.expected }, native: { _ in fatalError() })
+        check(failed.files.failures == plan.space.count && failed.files.processed > 1 && failed.files.moved.count == 0,
+              "A failed folder move accounts for every selected file")
         let pair = scan.items.filter { $0.kind == .node }
         let batch = verifier.review(pair, in: scan.items)
         check(batch.checked == 2 && batch.plans.count == 1 && batch.kept.first?.reason == ReviewBlock.recovery.message,
@@ -332,7 +336,7 @@ struct DevTests {
         try f.put("Development/demo/node_modules/left/local-new.js")
         let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier, trash: { _ in fatalError() },
                                         native: { _ in fatalError() })
-        check(result.block != nil && result.moved.count == 0, "New file after review blocks the whole folder")
+        check(result.block != nil && result.files.moved.count == 0, "New file after review blocks the whole folder")
         try f.put("Development/demo/.git", "gitdir: broken")
         blocked { _ = try verifier.verify(item, reference: ref) }
         print("PASS  Mismatched locks, extra files, unsafe links, credentials, shared data and changed folders")
@@ -437,11 +441,11 @@ struct DevTests {
                 var paths: [String] = []
                 let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier, trash: { paths.append($0) },
                                                 native: { _ in fatalError() })
-                check(paths.count == 1 && paths.first!.hasPrefix(item.path + "/") && result.moved == plan.space,
+                check(paths.count == 1 && paths.first!.hasPrefix(item.path + "/") && result.files.moved == plan.space,
                       "No whole-store cleanup")
                 let failed = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
                                                 trash: { _ in throw TestError.expected }, native: { _ in fatalError() })
-                check(failed.errors == 1 && failed.moved.count == 0, "No fallback after failed move")
+                check(failed.files.failures == 1 && failed.files.moved.count == 0, "No fallback after failed move")
             }
         }
         print("PASS  Bytecode sources, SDK modules, archive matches and restricted native managers")
@@ -480,7 +484,7 @@ struct DevTests {
         var calls: [String] = []
         let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
                                         trash: { calls.append($0) }, native: { _ in fatalError() })
-        check(calls == [modules] && result.moved == item.space, "Only the verified install is eligible")
+        check(calls == [modules] && result.files.moved == item.space, "Only the verified install is eligible")
         var busy = verifier
         busy.inactive = { _ in throw ReviewBlock.inUse }
         blocked(.inUse) { _ = try busy.verify(item) }
@@ -493,7 +497,7 @@ struct DevTests {
         try f.put(modules + "/left/notes.txt", "local edits")
         let changed = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
                                          trash: { _ in fatalError() }, native: { _ in fatalError() })
-        check(changed.block != nil && changed.moved.count == 0, "A late modification blocks the whole installation")
+        check(changed.block != nil && changed.files.moved.count == 0, "A late modification blocks the whole installation")
         let changedArchive = Fixture()
         try install(changedArchive)
         try changedArchive.put(cache, archive)
@@ -504,7 +508,7 @@ struct DevTests {
                                          toPath: changedArchive.home + "/shared-archive")
         let unavailable = DevCleanup.execute(approved, acknowledged: true, verifier: checkArchive,
                                              trash: { _ in fatalError() }, native: { _ in fatalError() })
-        check(unavailable.block != nil && unavailable.moved.count == 0, "Revalidate the cache at execution")
+        check(unavailable.block != nil && unavailable.files.moved.count == 0, "Revalidate the cache at execution")
         for variant in ["edited", "extra", "extra directory", "link", "bad archive"] {
             let bad = Fixture()
             try install(bad, script: variant == "edited" ? "export const test = edit" : "export const test = true",
@@ -564,16 +568,20 @@ struct DevTests {
         var calls: [String] = []
         let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
                                         trash: { calls.append($0) }, native: { _ in fatalError() })
-        check(result.moved == plan.space && calls == [webpack + "/0.pack", webpack + "/index.pack.gz"],
+        check(result.files.moved == plan.space && calls == [webpack + "/0.pack", webpack + "/index.pack.gz"],
               "Keep fetch data, invalid packs and unknown files")
         let denied = DevCleanup.execute(review.plans, acknowledged: false, verifier: verifier,
                                         trash: { _ in fatalError() }, native: { _ in fatalError() })
         check(denied.block == .notVerified, "No batch actions without explicit acknowledgment")
         let all = DevCleanup.execute(review.plans, acknowledged: true, verifier: verifier,
                                      trash: { _ in }, native: { _ in fatalError() })
-        check(all.moved == review.space && all.errors == 0, "Combine verified actions across multiple types")
+        check(all.files.moved == review.space && all.files.processed == review.space.count, "Combine verified actions across multiple types")
         let recent = DevVerifier(disk: try f.disk(), retention: Retention(), now: Date())
         check(recent.review(inventory.items, in: inventory.items).plans.isEmpty, "Do not offer recent packs")
+        let stopped = DevCleanup.execute(review.plans, acknowledged: true, verifier: verifier,
+                                         trash: { _ in withUnsafeCurrentTask { $0?.cancel() } }, native: { _ in fatalError() })
+        check(stopped.block == .cancelled && stopped.files.moved.count == 1 && stopped.files.stopped == 2,
+              "A cancelled batch must distinguish moved files from unchecked files")
         print("PASS  Mixed review, visible results, exact selections, kept locations and isolated webpack packs")
     }
 

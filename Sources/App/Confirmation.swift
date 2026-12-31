@@ -90,25 +90,49 @@ struct Receipt: View {
     let outcome: Outcome
 
     var body: some View {
-        VStack(spacing: 13) {
-            Spacer()
+        VStack(spacing: 0) {
+            TrashReport(outcome: outcome)
+            PrimaryAction(title: "Done") { model.screen = .overview }.padding(17)
+        }
+    }
+}
+
+struct TrashReport: View {
+    let outcome: Outcome
+
+    var body: some View {
+        GeometryReader { frame in
+            ScrollView {
+                let compact = frame.size.height < 340
+                summary(compact: compact)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, compact ? 9 : 18)
+                    .frame(maxWidth: .infinity, minHeight: frame.size.height)
+            }
+        }
+    }
+
+    private func summary(compact: Bool) -> some View {
+        VStack(spacing: compact ? 8 : 13) {
             let issues = outcome.changed + outcome.failures + outcome.stopped
             Image(systemName: issues > 0 ? "exclamationmark.circle" : "checkmark.circle")
                 .foregroundStyle(issues > 0 ? Color.orange : Theme.teal)
-                .font(.system(size: 43, weight: .light))
+                .font(.system(size: compact ? 30 : 43, weight: .light))
             Text(outcome.moved.count == 0 ? "No files moved" : "\(sizeText(outcome.moved.bytes)) moved to Trash")
                 .font(.system(size: 21, weight: .semibold))
-            Text("\(fileCount(outcome.moved.count)) moved").foregroundStyle(.secondary)
+            if outcome.moved.count > 0 {
+                Text("\(fileCount(outcome.moved.count)) moved").foregroundStyle(.secondary)
+            }
             if issues > 0 {
                 VStack(alignment: .leading, spacing: 7) {
-                    if outcome.changed > 0 { Text("\(outcome.changed.formatted()) changed or unavailable") }
-                    if outcome.failures > 0 { Text("\(outcome.failures.formatted()) could not be moved to Trash") }
-                    if outcome.stopped > 0 { Text("\(outcome.stopped.formatted()) left unchecked when stopped") }
+                    if outcome.changed > 0 { Text("\(fileCount(outcome.changed)) changed or unavailable") }
+                    if outcome.failures > 0 { Text("\(fileCount(outcome.failures)) could not be moved to Trash") }
+                    if outcome.stopped > 0 { Text("\(fileCount(outcome.stopped)) left unchecked when stopped") }
                 }
                 .font(.system(size: 12)).padding(12).card()
             }
             if outcome.moved.count > 0 {
-                Text("Check Trash in Finder before emptying it. Files still take up space while they are there.")
+                Text("To restore files, move them back from Trash in Finder. They still use disk space until you empty Trash.")
                     .hint().multilineTextAlignment(.center)
                 Button("Show Trash") {
                     if let trash = try? FileManager.default.url(for: .trashDirectory, in: .userDomainMask,
@@ -117,9 +141,6 @@ struct Receipt: View {
                     }
                 }
             }
-            Spacer()
-            PrimaryAction(title: "Done") { model.screen = .overview }
         }
-        .padding(20)
     }
 }

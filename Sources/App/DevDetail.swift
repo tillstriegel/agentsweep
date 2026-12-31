@@ -301,32 +301,29 @@ struct DevReceipt: View {
     let outcome: DevOutcome
 
     var body: some View {
-        VStack {
-            Placeholder(symbol: failed ? "exclamationmark.triangle" : "checkmark.circle",
-                        title: title, message: message)
-            PrimaryAction(title: "Scan again") {
-                model.development.page = .overview
-                model.development.scan()
-                model.refresh()
+        VStack(spacing: 0) {
+            if outcome.toolUnconfirmed {
+                Placeholder(symbol: "exclamationmark.triangle", title: "Check the cache again",
+                            message: "The tool did not confirm the result. Some data may have changed. Scan again before you retry.")
+            } else if outcome.toolFinished {
+                Placeholder(symbol: "checkmark.circle", title: "Cache command completed",
+                            message: "Scan again to measure the remaining data.")
+            } else if let block = outcome.block, block != .cancelled {
+                Placeholder(symbol: "exclamationmark.triangle", title: "No files moved",
+                            message: block == .notVerified ? "The selection is no longer valid. Scan again to check the current files." : block.message)
+            } else {
+                TrashReport(outcome: outcome.files)
+            }
+            HStack(spacing: 12) {
+                Button("Done") { finish(rescan: false) }.controlSize(.large).keyboardShortcut(.cancelAction)
+                PrimaryAction(title: "Scan again", symbol: "arrow.clockwise") { finish(rescan: true) }
             }.padding(17)
         }
     }
 
-    private var failed: Bool { outcome.block != nil || outcome.errors > 0 || outcome.toolUnconfirmed }
-    private var title: String {
-        if outcome.toolUnconfirmed { return "Check the cache again" }
-        if outcome.toolFinished { return "Cache command completed" }
-        if outcome.block != nil { return "Cleanup stopped" }
-        return "\(sizeText(outcome.moved.bytes)) moved to Trash"
-    }
-    private var message: String {
-        if outcome.block == .cancelled && outcome.moved.count > 0 {
-            return "\(fileCount(outcome.moved.count)) (\(sizeText(outcome.moved.bytes))) already moved to Trash. You can restore them there."
-        }
-        if let block = outcome.block { return block.message }
-        if outcome.toolUnconfirmed { return "The tool did not confirm the result. Some data may have changed. Scan again before you retry." }
-        if outcome.toolFinished { return "Scan again to measure the remaining data." }
-        if outcome.errors > 0 { return "\(outcome.errors) items changed or could not be moved. Check the remaining files in Finder." }
-        return "Check the project before you empty Trash. AgentSweep never empties Trash."
+    private func finish(rescan: Bool) {
+        model.development.page = .overview
+        if rescan { model.development.scan() }
+        if rescan || outcome.files.moved.count > 0 || outcome.toolFinished || outcome.toolUnconfirmed { model.refresh() }
     }
 }

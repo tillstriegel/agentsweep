@@ -6,7 +6,7 @@ enum Trash {
                             progress: @Sendable (Int) -> Void) -> DevOutcome {
         guard acknowledged, let first = plans.first else { return DevOutcome(block: .notVerified) }
         if first.irreversible { return DevOutcome(toolFinished: true) }
-        return DevOutcome(moved: plans.reduce(Space()) { $0 + $1.space })
+        return DevOutcome(files: Outcome(moved: plans.reduce(Space()) { $0 + $1.space }))
     }
 
     static func execute(_ plan: CleanupPlan, progress: @Sendable (Int) -> Void) -> Outcome {
@@ -300,6 +300,15 @@ struct Preview {
             dev.updateRoots(skipping: true, removing: "Development/client-work")
             dev.display(overview)
             try render("folders-restored")
+            dev.page = .result(DevOutcome(files: Outcome(moved: Space(bytes: 370_000_000, count: 210),
+                                                         changed: 2, failures: 1, stopped: 14), block: .cancelled))
+            try render("dev-result")
+            try render("dev-result-small", height: 360)
+            dev.page = .result(DevOutcome(files: Outcome(failures: 231)))
+            try render("dev-failed")
+            dev.page = .result(DevOutcome(toolUnconfirmed: true))
+            try render("dev-unconfirmed")
+            dev.page = .overview
             dev.close()
             model.showActivity()
             try render("activity")
