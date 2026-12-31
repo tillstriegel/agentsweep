@@ -2,7 +2,7 @@ import AppKit
 import Observation
 
 enum Screen {
-    case overview, development, details(Agent), activity, settings, limits, review, files(ItemGroup.ID)
+    case overview, development, details(Agent), activity, settings(fromDevelopment: Bool), limits, review, files(ItemGroup.ID)
     case confirmation, moving, done(Outcome)
 }
 
@@ -37,6 +37,7 @@ final class SweepModel {
     }
 
     @ObservationIgnored var updateIcon: () -> Void = {}
+    @ObservationIgnored var checkForUpdates: (() -> Void)?
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var moveTask: Task<Void, Never>?
     @ObservationIgnored private var scanNumber = 0

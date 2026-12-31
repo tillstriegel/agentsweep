@@ -298,7 +298,8 @@ struct Preview {
             try render("history")
             model.closePanel()
             precondition(model.review == nil && !model.historyAcknowledged)
-            model.screen = .settings
+            model.checkForUpdates = {}
+            model.screen = .settings(fromDevelopment: false)
             try render("settings")
             model.screen = .done(Outcome(moved: Space(bytes: 370_000_000, count: 210), changed: 2, failures: 1))
             try render("result")

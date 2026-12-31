@@ -18,12 +18,18 @@ final class AppUpdates {
         return item
     }
 
+    func checkForUpdates() {
+        controller.checkForUpdates(nil)
+    }
+
     /// Run from the packaged executable without touching normal application data.
     static func verifyPackaging() {
         let updates = AppUpdates(startingUpdater: false)
         let item = updates.menuItem()
         let info = Bundle.main.infoDictionary ?? [:]
         guard item.target != nil, item.action == #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
+              let version = info["CFBundleShortVersionString"] as? String, !version.isEmpty,
+              SettingsView.versionLabel == "AgentSweep " + version,
               let feed = info["SUFeedURL"] as? String, URL(string: feed)?.scheme == "https",
               let key = info["SUPublicEDKey"] as? String, Data(base64Encoded: key)?.count == 32,
               info["SUVerifyUpdateBeforeExtraction"] as? Bool == true,

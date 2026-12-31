@@ -27,8 +27,10 @@ struct DashboardHeader: View {
                             .keyboardShortcut("r")
                     }
                 }
-                IconButton(symbol: "gearshape", label: "Settings") { model.screen = .settings }
-                    .keyboardShortcut(",")
+                IconButton(symbol: "gearshape", label: "Settings") {
+                    model.screen = .settings(fromDevelopment: development)
+                }
+                .keyboardShortcut(",")
             }
             .padding(.horizontal, 15)
             .frame(height: 49)

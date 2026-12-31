@@ -38,6 +38,10 @@ final class StatusController: NSObject, NSApplicationDelegate, NSPopoverDelegate
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if APP_UPDATES
         updates = AppUpdates()
+        model.checkForUpdates = { [weak self] in
+            self?.dismiss()
+            self?.updates?.checkForUpdates()
+        }
         #endif
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.autosaveName = "AgentSweepIndicator"

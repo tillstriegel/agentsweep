@@ -120,10 +120,17 @@ struct LimitsView: View {
 
 struct SettingsView: View {
     @Bindable var model: SweepModel
+    let fromDevelopment: Bool
+
+    static var versionLabel: String {
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        else { return "AgentSweep" }
+        return "AgentSweep " + version
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader("Settings", back: { model.screen = .overview })
+            PageHeader("Settings", back: { model.screen = fromDevelopment ? .development : .overview })
             ScrollView {
                 VStack(alignment: .leading, spacing: 17) {
                     VStack(alignment: .leading, spacing: 13) {
@@ -165,9 +172,13 @@ struct SettingsView: View {
             }
             Hairline()
             HStack {
-                Text("AgentSweep 1.1").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(Self.versionLabel).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                if let check = model.checkForUpdates {
+                    Button("Check for Updates…", action: check).fixedSize()
+                }
                 Spacer()
-                Button("Quit AgentSweep") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
+                Button("Quit") { NSApplication.shared.terminate(nil) }
+                    .accessibilityLabel("Quit AgentSweep").keyboardShortcut("q")
             }
             .padding(16)
         }

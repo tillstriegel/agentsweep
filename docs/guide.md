@@ -8,7 +8,7 @@ Click the broom icon to open the panel. If the menu bar has no room for the icon
 
 - **Storage activity** compares the last two complete scans and shows up to 30 days of size totals by source.
 - **Scan now** refreshes the inventory. You can start reviewing older files while AgentSweep measures larger folders.
-- **Settings** lets you change the scan interval, the minimum cache age and the size shown in the menu bar. You can also quit the app here.
+- **Settings** lets you change the scan interval, the minimum cache age and the size shown in the menu bar. Check the installed version at the bottom. Choose **Check for Updates…** here or right-click the broom in the menu bar.
 - Select a source to inspect its folders. The folder buttons reveal items in Finder.
 
 <p align="center">

@@ -7,6 +7,8 @@ struct MenuSmoke {
     static func main() {
         let app = NSApplication.shared
         let model = SweepModel(defaults: nil)
+        var updateChecks = 0
+        model.checkForUpdates = { updateChecks += 1 }
         model.display(Preview.example(), finished: true)
         let controller = StatusController(model: model)
         app.delegate = controller
@@ -43,6 +45,14 @@ struct MenuSmoke {
             }
             try await click(256, 61)
             guard case .development = model.screen else { print("FAIL  Development tab"); exit(1) }
+            try await click(375, 24)
+            guard case .settings(true) = model.screen else { print("FAIL  Development settings"); exit(1) }
+            precondition(updateChecks == 0)
+            try await click(164, content.bounds.height - 27)
+            precondition(updateChecks == 1)
+            try await click(22, 23)
+            guard case .development = model.screen else { print("FAIL  Return from settings"); exit(1) }
+            print("PASS  Settings uses an explicit update action and returns to Development")
             let mixed = Preview.mixedReview(sample)
             dev.sampleReview = mixed
             dev.previewScan()
