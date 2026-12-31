@@ -291,11 +291,21 @@ struct MenuSmoke {
             model.beginReview()
             model.setHistory(true)
             let group = model.review!.groups.first { $0.id.kind == .chats }!
+            model.select(Array(group.items.prefix(3)), true)
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(348, content.bounds.height - 93)
+            guard let locked = model.review, !locked.historyEnabled,
+                  locked.selected.allSatisfy({ $0.kind == .cache }), locked.selected.space == model.cacheTotal else {
+                print("FAIL  Lock history must remove selected chats and keep caches"); exit(1)
+            }
+            model.setHistory(true)
             model.select(group.items, true)
             model.showConfirmation()
             model.confirmMove()
             guard case .confirmation = model.screen else { fatalError("Missing opt-in check") }
-            model.historyAcknowledged = true
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(35, content.bounds.height - 88)
+            precondition(model.historyAcknowledged)
             controller.dismiss()
             try await Task.sleep(for: .milliseconds(450))
             precondition(model.review == nil && !model.historyAcknowledged && controller.visibleWindow == nil)

@@ -331,6 +331,9 @@ struct Preview {
             model.screen = .files(group.id)
             try render("files")
             model.screen = .review
+            model.select(Array(group.items.prefix(3)), true)
+            try render("history-selected")
+            try render("history-selected-small", height: 360)
             model.select(group.items, true)
             model.showConfirmation()
             try render("history")

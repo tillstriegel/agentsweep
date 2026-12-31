@@ -62,8 +62,21 @@ struct ReviewView: View {
                 .padding(17)
             }
             Hairline()
-            let chosen = review.selected.space
+            let selected = review.selected
+            let chosen = selected.space
             VStack(spacing: 9) {
+                if review.historyEnabled {
+                    let sensitive = selected.filter { $0.kind.needsOptIn }.count
+                    HStack {
+                        Label(sensitive == 0 ? "Logs & chats unlocked" : "\(fileCount(sensitive)) from logs or chats",
+                              systemImage: sensitive == 0 ? "lock.open" : "exclamationmark.triangle")
+                            .foregroundStyle(Theme.history)
+                        Spacer()
+                        Button("Lock history") { model.setHistory(false) }
+                            .buttonStyle(.plain).foregroundStyle(Theme.teal)
+                            .help("Clear all selected logs and chats. Keep the selected caches.")
+                    }.font(.system(size: 12, weight: .medium))
+                }
                 HStack {
                     Text("\(fileCount(chosen.count)) selected")
                     Spacer()
@@ -101,7 +114,9 @@ struct ReviewView: View {
                                     .font(.system(size: 11)).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 2)
-                            Text(sizeText(group.space.bytes)).monospacedDigit().font(.system(size: 12))
+                            Text(sizeText(selected.isEmpty ? group.space.bytes : selected.space.bytes))
+                                .monospacedDigit().font(.system(size: 12))
+                                .help(selected.isEmpty ? "Available to review" : "Selected in this group")
                             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
                         }
                         .frame(minHeight: 50)

@@ -6,7 +6,8 @@ struct Confirmation: View {
 
     var body: some View {
         let chosen = review.selected
-        let sensitive = chosen.filter { $0.kind.needsOptIn }
+        let total = chosen.space
+        let sensitive = chosen.filter { $0.kind.needsOptIn }.space
         VStack(spacing: 0) {
             PageHeader("Confirm cleanup", back: {
                 model.historyAcknowledged = false
@@ -35,33 +36,35 @@ struct Confirmation: View {
                         HStack {
                             Text("Total")
                             Spacer()
-                            Text(sizeText(chosen.space.bytes))
+                            Text(sizeText(total.bytes))
                         }
                         .fontWeight(.semibold).padding(12)
                     }
                     .card()
-                    if !sensitive.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Includes \(fileCount(sensitive.count)) from logs or chats", systemImage: "exclamationmark.triangle")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("You may lose access to past conversations. Copies in databases or synced accounts can remain.")
-                                .hint()
-                            Toggle("I want to move these logs or chats to Trash.", isOn: $model.historyAcknowledged)
-                                .toggleStyle(.checkbox).font(.system(size: 12, weight: .medium))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12).background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
-                    }
                     Text("Files in Trash still use disk space. AgentSweep never empties Trash.").hint()
                 }
                 .padding(18)
             }
             Hairline()
+            if sensitive.count > 0 {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("\(fileCount(sensitive.count)) from logs or chats · \(sizeText(sensitive.bytes))",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("You may lose access to past conversations. Copies in databases or synced accounts can remain.").hint()
+                    Toggle("I want to move these logs or chats to Trash.", isOn: $model.historyAcknowledged)
+                        .toggleStyle(.checkbox).font(.system(size: 12, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12).background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 16).padding(.top, 12)
+            }
             HStack(spacing: 12) {
                 Button("Cancel") { model.leaveReview() }.controlSize(.large).keyboardShortcut(.cancelAction)
-                PrimaryAction(title: "Move to Trash", destructive: true, symbol: "trash", action: model.confirmMove)
-                    .disabled(!sensitive.isEmpty && !model.historyAcknowledged)
+                PrimaryAction(title: "Move to Trash", detail: sizeText(total.bytes), destructive: true,
+                              symbol: "trash", action: model.confirmMove)
+                    .disabled(chosen.isEmpty || (sensitive.count > 0 && !model.historyAcknowledged))
             }
             .padding(16)
         }

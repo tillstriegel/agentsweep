@@ -24,7 +24,7 @@ _Sample data. The activity chart tracks agent storage. The file selection shows 
 1. Close the agents that use the files you want to move.
 2. Select **Review cleanup** for all sources or open one source and select **Review**. The default selection contains recognized cache files older than seven days.
 3. Select a row to inspect files, filter paths or change individual selections. Each file shows its modification time and size on disk.
-4. To review old logs or transcripts, turn on **Include logs & chats**. This only unlocks the choices. Select the groups or files yourself. Logs and chats must be older than 30 days or the selected age, whichever is longer.
+4. To review old logs or transcripts, turn on **Include logs & chats**. This only unlocks the choices. Select the groups or files yourself. Logs and chats must be older than 30 days or the selected age, whichever is longer. Choose **Lock history** to clear just the logs and chats from your selection.
 5. Select **Continue** to check the totals. A selection that includes logs or chats needs a separate acknowledgment. Select **Move to Trash** to confirm.
 
 Closing a review or changing its age locks history again. Changing the age does not add new selections. If you stop a cleanup, files already moved remain in Trash.
