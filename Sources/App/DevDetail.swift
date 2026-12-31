@@ -149,6 +149,11 @@ private extension DevArtifact {
 }
 
 extension DevPlan {
+    var movesFolder: Bool {
+        if case .folder = proof { return true }
+        return false
+    }
+
     var summary: String {
         switch proof {
         case .files:

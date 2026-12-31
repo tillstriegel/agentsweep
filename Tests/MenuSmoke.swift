@@ -140,6 +140,12 @@ struct MenuSmoke {
             guard case .batch(nil) = dev.page, dev.selected.count == 2 else {
                 print("FAIL  Add verified files and keep the existing selection"); exit(1)
             }
+            try await click(265, 80)
+            let individualFiles = mixed.plans.filter { if case .files = $0.proof { true } else { false } }
+            guard dev.selectedPlans == individualFiles, dev.selectedPlans.count == 5,
+                  dev.selectedPlans.reduce(0, { $0 + $1.space.count }) == 500 else {
+                print("FAIL  Select files only must leave whole folders out"); exit(1)
+            }
             try await click(355, 80)
             guard dev.selectedPlans == mixed.plans, dev.selected.count == mixed.plans.count else {
                 print("FAIL  Select all must only include verified locations")

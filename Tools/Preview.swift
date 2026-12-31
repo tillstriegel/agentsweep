@@ -270,6 +270,7 @@ struct Preview {
             try render("batch")
             try render("batch-small", height: 360)
             dev.selected.insert(sample.items[0].path)
+            try render("batch-folders")
             dev.reviewSelection()
             try render("batch-confirm")
             try render("batch-confirm-small", height: 360)

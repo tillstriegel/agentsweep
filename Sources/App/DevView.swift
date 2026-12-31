@@ -318,6 +318,7 @@ private struct DevBatch: View {
         let plans = dev.batch
         let chosen = dev.selectedPlans
         let total = chosen.reduce(Space()) { $0 + $1.space }
+        let folders = chosen.filter(\.movesFolder).count
         let groups = Dictionary(grouping: plans, by: \.item.kind)
         let kinds = plans.reduce(into: [DevKind]()) { types, plan in
             if !types.contains(plan.item.kind) { types.append(plan.item.kind) }
@@ -343,10 +344,17 @@ private struct DevBatch: View {
                             }
                         }
                     } else {
-                        HStack {
+                        HStack(spacing: 12) {
                             Text("\(sizeText(dev.verifiedBytes)) verified")
                                 .font(.system(size: 21, weight: .semibold, design: .rounded))
+                                .lineLimit(1).minimumScaleFactor(0.82)
                             Spacer()
+                            if plans.contains(where: \.movesFolder) && plans.contains(where: { !$0.movesFolder }) {
+                                Button("Select files only") {
+                                    dev.selected = Set(plans.filter { !$0.movesFolder }.map(\.item.id))
+                                }.buttonStyle(.plain).foregroundStyle(Theme.teal)
+                                    .help("Select verified files and leave whole folders out.")
+                            }
                             Button(dev.selected.count == plans.count ? "Clear all" : "Select all") {
                                 dev.selected = dev.selected.count == plans.count ? [] : Set(plans.map(\.item.path))
                             }.buttonStyle(.plain).foregroundStyle(Theme.teal)
@@ -392,7 +400,11 @@ private struct DevBatch: View {
                     }
                 } else {
                     HStack {
-                        Text("\(fileCount(total.count)) selected")
+                        if folders == 0 {
+                            Text("\(fileCount(total.count)) selected")
+                        } else {
+                            Text("\(fileCount(total.count)) · includes \(folders.formatted()) whole \(folders == 1 ? "folder" : "folders")")
+                        }
                         Spacer()
                         Text(sizeText(total.bytes)).fontWeight(.semibold)
                     }.font(.system(size: 12)).monospacedDigit()
@@ -451,7 +463,7 @@ private struct DevBatch: View {
 
     private func selectionSummary(_ plans: [DevPlan], count: Int) -> String {
         if plans.count == 1 { return plans[0].summary }
-        let folders = plans.filter { if case .folder = $0.proof { true } else { false } }.count
+        let folders = plans.filter(\.movesFolder).count
         let selected = "\(count.formatted()) of \(plans.count.formatted()) selected"
         if folders > 0 {
             return "\(folders) whole \(folders == 1 ? "folder" : "folders") · " + selected
@@ -497,7 +509,7 @@ private struct DevBatch: View {
         @Bindable var dev = model.development
         let plans = dev.selectedPlans
         let total = plans.reduce(Space()) { $0 + $1.space }
-        let folders = plans.filter { if case .folder = $0.proof { true } else { false } }.count
+        let folders = plans.filter(\.movesFolder).count
         return VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
