@@ -156,7 +156,7 @@ final class DevModel {
         else {
             guard let url = chooseFolder("Add a project folder") else { return }
             guard let root = try? DeveloperDisk().relative(url), DevRoots.validExtraRoot(root) else {
-                message = "Choose a project folder under your home folder, outside Library and hidden folders."
+                message = "Choose a local project in your home folder. Avoid hidden folders, app bundles, libraries, dependencies and history."
                 return
             }
             guard !(DevRoots.projects + roots).contains(where: { DevRoots.contains($0, root) }) else {

@@ -101,6 +101,23 @@ enum DevRoots {
         path == root || path.hasPrefix(root + "/")
     }
 
+    // Use the same boundaries during discovery, folder selection and cleanup.
+    // A user-added root must not bypass a protected parent on a case-insensitive disk.
+    private static let excludedFolders: Set<String> = [
+        "sessions", "chats", "logs", "backups", "library", "system", "trash",
+        "node_modules", "dist", "target", "__pycache__", "env", "venv", "virtualenv",
+        "vendor", "pods", "deriveddata", "carthage"
+    ]
+    private static let packages: Set<String> = [
+        "app", "bundle", "framework", "photoslibrary", "xcodeproj", "xcworkspace", "xcarchive"
+    ]
+
+    static func projectFolder(_ name: String) -> Bool {
+        guard !name.hasPrefix(".") else { return false }
+        let lower = name.lowercased()
+        return !excludedFolders.contains(lower) && !packages.contains((lower as NSString).pathExtension)
+    }
+
     static func permitted(_ path: String, kind: DevKind, extraRoots: [String]) -> Bool {
         guard Rule.validPath(path) else { return false }
         if let known = stores[path] { return kind == known }
@@ -108,23 +125,17 @@ enum DevRoots {
         let parent = (path as NSString).deletingLastPathComponent
         if kind == .playwright { return browsers.contains(parent) && browserInstall(name) }
         let validName = name == kind.projectName || (kind == .gradle && name == ".gradle")
-            || (kind == .environment && (environmentName(name) || environments.contains(parent)))
+            || (kind == .environment && (environmentName(name) || (environments.contains(parent) && projectFolder(name))))
         guard validName else { return false }
         return (projects + extraRoots.filter(validExtraRoot)).contains { root in
             guard contains(root, path), root != path else { return false }
             let components = path.dropFirst(root.count + 1).split(separator: "/").dropLast()
-            return components.count <= 16 && !components.contains(where: {
-                $0.hasPrefix(".") || ["node_modules", "dist", "venv", "target", "Library", "vendor", "Pods",
-                                       "sessions", "chats", "logs", "backups"].contains($0)
-            })
+            return components.count <= 16 && components.allSatisfy { projectFolder(String($0)) }
         }
     }
 
     static func validExtraRoot(_ path: String) -> Bool {
-        guard Rule.validPath(path), !path.hasPrefix("."), !contains("Library", path) else { return false }
-        return !path.split(separator: "/").contains(where: {
-            $0.hasPrefix(".") || ["node_modules", "venv", "__pycache__", "dist", "target", "Library"].contains($0)
-        })
+        Rule.validPath(path) && path.split(separator: "/").allSatisfy { projectFolder(String($0)) }
     }
 }
 

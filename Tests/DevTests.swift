@@ -73,6 +73,24 @@ struct DevTests {
         try f.put("Development/main/__pycache__/orphan.cpython-313.pyc")
         try f.put("Development/main/.git/nested/dist/file")
         try f.put("Development/main/Photos.app/dist/foreign")
+        let protectedParents = ["sessions", "CHATS", "Logs", "BACKUPS", "library", "Editor.APP", "Sample.xcarchive",
+                                "tool.framework", "env", "VirtualEnv", "Pods", "Vendor", "__pycache__"]
+        for folder in protectedParents {
+            let extra = "More/" + folder
+            let path = "/demo/dist"
+            if folder != "__pycache__" { try f.put("Development/" + folder + path + "/file") }
+            try f.put(extra + path + "/file")
+            check(!DevRoots.validExtraRoot(extra + "/demo"), "Protected parent in a custom root: \(extra)")
+            check(!DevRoots.permitted(extra + path, kind: .dist, extraRoots: [extra]), "Reject saved roots under \(folder)")
+            check(!DevRoots.permitted("Development/" + folder + path, kind: .dist, extraRoots: []),
+                  "Reject nested output under \(folder)")
+        }
+        try f.put(".hermes/environments/Backups/pyvenv.cfg")
+        check(!DevRoots.permitted(".hermes/environments/Backups", kind: .environment, extraRoots: []),
+              "An environment home must still respect protected folders")
+        check(DevRoots.validExtraRoot("More/BackupsApp") &&
+              DevRoots.permitted("Development/catalogs/dist", kind: .dist, extraRoots: []),
+              "Compare complete paths, not parts of a project name")
         try f.put("Development/main/.env")
         try f.put("Elsewhere/root/dist/file")
         try f.link("Development/aliased", f.home + "/Elsewhere")
@@ -88,7 +106,8 @@ struct DevTests {
         try f.put("Library/Developer/Xcode/DerivedData/project/Build/Products/sample")
         try f.put("Development/gradle/build.gradle")
         try f.put("Development/gradle/build/output")
-        let scan = try f.inventory(["Development/main"])
+        let scan = try f.inventory(["Development/main"] + protectedParents.map { "More/" + $0 + "/demo" })
+        check(!scan.items.contains { $0.path.hasPrefix("More/") }, "Skip saved roots inside protected folders")
         check(scan.incomplete == 0, "Complete synthetic inventory")
         check(scan.items.count == 21, "Project and tool roots deduplicated \(scan.items.count)")
         check(Set(scan.items.map(\.kind)) == Set(DevKind.allCases.filter { $0 != .docker }), "Find all local types")

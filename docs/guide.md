@@ -64,7 +64,9 @@ Some folders still require a matching local copy. AgentSweep checks up to 12 pos
 
 ### Development limits
 
-The project search is limited to 16 directory levels. It skips unrelated hidden directories, external volumes, offline files and links to other folders. A linked or shared file can prevent verification of a whole folder. Git projects require ignored output with no tracked files. Missing tools, unsupported locks, modified dependencies, nondeterministic builds and files that cannot be read can prevent verification. The checker does not run build scripts or install packages.
+The project search is limited to 16 directory levels. It skips unrelated hidden directories, app bundles, external volumes, offline files and links to other folders. It skips folders named `sessions`, `chats`, `logs` or `backups` regardless of capitalization. These limits also apply when you add a project folder.
+
+A linked or shared file can prevent verification of a whole folder. Git projects require ignored output with no tracked files. Missing tools, unsupported locks, modified dependencies, nondeterministic builds and files that cannot be read can prevent verification. The checker does not run build scripts or install packages.
 
 A local match provides a recovery copy. AgentSweep cannot establish how that copy was made or guarantee future access to a registry. Use a trustworthy, independently built copy. The app checks the items again before acting, but another running program can still modify files. Keep the affected tools closed and verify your work before emptying Trash.
 

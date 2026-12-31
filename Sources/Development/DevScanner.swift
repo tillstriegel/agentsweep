@@ -69,22 +69,17 @@ final class DevScanner {
             guard !seenFolders.contains(inode), Rule.validPath(name) else { continue }
             let path = folder + "/" + name
             var kind = DevRoots.kind(name: name, parentNames: names)
-            if kind == .environment || DevRoots.environments.contains(folder) {
+            if kind == .environment || (DevRoots.environments.contains(folder) && DevRoots.projectFolder(name)) {
                 if disk.metadata(path + "/pyvenv.cfg") != nil { kind = .environment }
                 else if name != ".venv" { kind = nil }
             }
             if let kind {
                 if result.items.count % 20 == 0 || kind != .bytecode { progress(kind.rawValue, result.items.count) }
                 try measure(path, kind: kind, inputs: names)
-            } else if !name.hasPrefix(".") && !Self.excluded(name) {
+            } else if DevRoots.projectFolder(name) {
                 try search(path, depth: depth + 1, progress: progress)
             }
         }
-    }
-
-    private static func excluded(_ name: String) -> Bool {
-        ["vendor", "Pods", "DerivedData", "Carthage", "Library", "System", "Trash"].contains(name)
-            || ["app", "bundle", "framework", "photoslibrary", "xcodeproj", "xcworkspace"].contains((name as NSString).pathExtension)
     }
 
     private func measure(_ path: String, kind: DevKind, inputs: Set<String>?) throws {
