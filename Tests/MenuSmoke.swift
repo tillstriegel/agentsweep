@@ -276,6 +276,36 @@ struct MenuSmoke {
             dev.showConfirmation()
             guard case .detail = dev.page else { print("FAIL  Unverified confirmation"); exit(1) }
             let verified = Preview.developmentPlan(sample)
+            dev.sampleReview = mixed
+            let noCopy = sample.items.first { $0.kind == .uv }!
+            for item in [noCopy, sample.items[2], verified.item] {
+                dev.openGroup(item.kind)
+                dev.openItem(item)
+                if item == verified.item { dev.compare(item, retention: model.retention) }
+                try await Task.sleep(for: .milliseconds(260))
+                try await click(188, content.bounds.height - 34)
+                guard case .batch(nil) = dev.page, dev.batch == mixed.plans, dev.selected.isEmpty else {
+                    print("FAIL  Missing copy, protected and failed checks must offer a new review"); exit(1)
+                }
+            }
+            dev.select([verified], include: true)
+            let copy = DevArtifact(path: verified.reference!, kind: .node, space: verified.item.space,
+                                   latest: .distantPast, device: 1, inode: 99, blocked: nil)
+            dev.openItem(copy)
+            precondition(dev.protection(copy, retention: model.retention) == ReviewBlock.recovery.message)
+            dev.compare(copy, retention: model.retention)
+            dev.beginReview(retention: model.retention, allTypes: true)
+            guard case .detail = dev.page, dev.message == nil, dev.plan == nil else {
+                print("FAIL  Do not compare a recovery copy or replace a selection while inspecting it"); exit(1)
+            }
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(188, content.bounds.height - 34)
+            guard case .batch(nil) = dev.page, dev.selectedPlans == [verified], !dev.acknowledged else {
+                print("FAIL  Return to review without losing choices"); exit(1)
+            }
+            dev.leaveReview()
+            dev.sampleReview = nil
+            print("PASS  Review other locations from protected folders and keep recovery copies out of cleanup")
             dev.preview(modules)
             dev.page = .contents
             dev.applyFiles(["outside-the-proof"])

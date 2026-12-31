@@ -237,9 +237,14 @@ final class DevModel {
         page = .detail(item)
     }
 
+    func protection(_ item: DevArtifact, retention: Retention) -> String? {
+        if results.isRecovery(item) { return ReviewBlock.recovery.message }
+        return item.protection(at: Date(), retention: retention)
+    }
+
     func compare(_ item: DevArtifact, retention: Retention, pick: Bool = false) {
         guard task == nil, let inventory, case .detail(let selected) = page, selected == item,
-              item.protection(at: Date(), retention: retention) == nil else { return }
+              protection(item, retention: retention) == nil else { return }
         #if DEV_PREVIEW
         message = ReviewBlock.notVerified.message
         #else
@@ -293,6 +298,10 @@ final class DevModel {
         let kind: DevKind?
         switch page {
         case .overview:
+            items = inventory.items
+            kind = nil
+        case .detail:
+            guard allTypes, batchCount == 0, plan == nil else { return }
             items = inventory.items
             kind = nil
         case .group(let group):

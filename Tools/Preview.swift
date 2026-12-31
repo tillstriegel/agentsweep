@@ -268,6 +268,10 @@ struct Preview {
             try render("projects")
             dev.openItem(sample.items[0])
             try render("requirements")
+            dev.message = ReviewBlock.notVerified.message
+            try render("no-match", height: 360)
+            dev.openItem(sample.items.first { $0.kind == .uv }!)
+            try render("no-copy")
             dev.openItem(sample.items[2])
             try render("protected")
             dev.preview(developmentPlan(sample))

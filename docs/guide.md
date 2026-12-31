@@ -41,6 +41,8 @@ Closing a review or changing its age locks history again. Changing the age does 
 6. Close the affected tools. Choose **Continue** and check the paths and amount. **Cancel** clears your approval and lets you edit the selection. To proceed, acknowledge the selection and select **Move to Trash**. AgentSweep repeats the checks and skips changed items. **Stop cleanup** leaves anything already moved in Trash.
 7. Check the result for moved, changed, failed and unchecked files. **Show Trash** opens Finder so you can move files back. Choose **Done** to return without another Development scan, or **Scan again** for new measurements.
 
+If a protected folder has no matching copy, choose **Review all types** to check other locations. If you opened the folder from an existing review, **Back to review** keeps your choices. A recovery copy stays protected during that review.
+
 Some folders still require a matching local copy. AgentSweep checks up to 12 possible matches per location. You can also open a location and select **Choose a separate rebuild…**. Choose the corresponding output directory from an independent clean build, such as a second project's `node_modules`. Keep that copy until you have checked your rebuilt project.
 
 **Select files only** leaves whole folders out of the selection. It keeps any file selections you narrowed and adds the other verified files. **Select all** includes whole folders and all verified files. The panel shows how many whole folders are selected before you confirm. When you select part of a location, open **Selected files** at confirmation to check the exact paths.

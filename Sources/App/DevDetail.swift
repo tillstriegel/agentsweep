@@ -6,8 +6,11 @@ struct DevDetail: View {
     private var dev: DevModel { model.development }
 
     var body: some View {
-        let block = item.protection(at: Date(), retention: model.retention)
-        let hasPeer = item.needsCopy && !DevVerifier.peers(for: item, in: dev.inventory?.items ?? []).isEmpty
+        let block = dev.protection(item, retention: model.retention)
+        let items = dev.inventory?.items ?? []
+        let missingCopy = item.needsCopy && DevVerifier.peers(for: item, in: items).isEmpty
+        let canReviewOthers = dev.batchCount > 0 || items.count > 1
+        let failed = dev.message != nil && dev.message != ReviewBlock.separate.message
         VStack(spacing: 0) {
             PageHeader(item.kind.rawValue, back: { dev.leaveItem(item) }) {
                 if item.kind != .docker {
@@ -35,6 +38,9 @@ struct DevDetail: View {
                             ProgressView().controlSize(.small)
                             Text("Verifying rebuild inputs…").fontWeight(.medium)
                         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
+                    } else if missingCopy && !failed {
+                        notice("No matching copy", symbol: "lock.fill",
+                               text: "This folder stays in place. You can choose a second copy to compare.")
                     } else if dev.message == ReviewBlock.separate.message {
                         notice("Review separately", symbol: "exclamationmark.triangle", text: ReviewBlock.separate.message)
                     } else if let message = dev.message {
@@ -44,10 +50,10 @@ struct DevDetail: View {
                         VStack(alignment: .leading, spacing: 8) {
                             SectionLabel("What AgentSweep checks")
                             Text(item.requirements).hint()
-                            if item.canCompare {
+                            if block == nil && item.canCompare {
                                 Text(item.referenceHelp).hint()
                             }
-                            if item.kind.isManagerStore {
+                            if block == nil && item.kind.isManagerStore {
                                 Text("The package manager can remove unused data directly. A verified copy and separate confirmation are required.").hint()
                             }
                         }
@@ -55,32 +61,53 @@ struct DevDetail: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(19)
             }
-            if block == nil {
+            if block == nil || canReviewOthers {
                 Hairline()
                 VStack(spacing: 12) {
-                    if let plan = dev.plan, dev.batch.contains(plan) {
+                    if block != nil {
+                        reviewOthers
+                    } else if let plan = dev.plan, dev.batch.contains(plan) {
                         DevSelectionAction(dev: dev, plan: plan)
                     } else if dev.plan != nil {
                         PrimaryAction(title: "Review verified items") { dev.showConfirmation() }
                     } else if dev.checking {
                         Button("Stop verification") { dev.stop() }.frame(height: 32)
-                    } else if item.needsCopy && !hasPeer {
-                        Text("No matching folder was found in the scan.").hint()
+                    } else if missingCopy && !canReviewOthers {
                         PrimaryAction(title: "Choose a separate rebuild…", symbol: "folder") {
                             dev.compare(item, retention: model.retention, pick: true)
                         }
+                    } else if canReviewOthers && (missingCopy || failed) {
+                        HStack(spacing: 16) {
+                            if !missingCopy {
+                                Button("Check again") { dev.compare(item, retention: model.retention) }
+                            }
+                            if item.canCompare { chooseCopy }
+                        }.buttonStyle(.plain).foregroundStyle(Theme.teal)
+                        reviewOthers
                     } else {
-                        if item.canCompare {
-                            Button { dev.compare(item, retention: model.retention, pick: true) } label: {
-                                Label("Choose a separate rebuild…", systemImage: "folder")
-                            }.buttonStyle(.plain).foregroundStyle(Theme.teal)
-                        }
+                        if item.canCompare { chooseCopy }
                         PrimaryAction(title: "Check for cleanup",
                                       symbol: "checkmark.shield") {
                             dev.compare(item, retention: model.retention)
                         }
                     }
                 }.padding(17)
+            }
+        }
+    }
+
+    private var chooseCopy: some View {
+        Button { dev.compare(item, retention: model.retention, pick: true) } label: {
+            Label("Choose a separate rebuild…", systemImage: "folder")
+        }.buttonStyle(.plain).foregroundStyle(Theme.teal)
+    }
+
+    @ViewBuilder private var reviewOthers: some View {
+        if dev.batchCount > 0 {
+            PrimaryAction(title: "Back to review", symbol: "chevron.left") { dev.leaveItem(item) }
+        } else {
+            PrimaryAction(title: "Review all types") {
+                dev.beginReview(retention: model.retention, allTypes: true)
             }
         }
     }
@@ -143,7 +170,7 @@ private extension DevArtifact {
             return "To check the whole folder instead, you can choose the same output from a separate build."
         }
         if DevRoots.stores[path] != nil {
-            return "Check other detected caches or select the same cache folder from an independent local install."
+            return "Choose the same cache folder from an independent local install."
         }
         return "Choose the same output folder from a clean build of this project in another location. AgentSweep compares both builds without running project scripts."
     }

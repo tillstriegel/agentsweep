@@ -36,7 +36,7 @@ struct DevBatchReview: Sendable {
     }
 
     func isRecovery(_ item: DevArtifact) -> Bool {
-        recovery.paths.contains(item.path.lowercased())
+        recovery.overlaps(item.path.lowercased())
     }
 
     func canUseAsCopy(_ item: DevArtifact) -> Bool {

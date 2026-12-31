@@ -262,7 +262,7 @@ enum ReviewBlock: Error, Equatable, Sendable {
         case .sameTree: "Choose an independent rebuild in another folder on this Mac."
         case .unsupported: "The required local tool or cache format is unavailable."
         case .notLocal: "Choose a local folder inside your home folder without symbolic links."
-        case .notVerified: "This location needs a matching copy. Open it to choose one."
+        case .notVerified: "AgentSweep could not verify a matching copy."
         case .noCache: "No older generated files passed the checks."
         case .noArchive: "The local npm cache is missing a locked package. Keep this install or compare a separate build."
         case .separate: "Pruning bypasses Trash. Review this location separately."

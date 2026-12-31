@@ -211,9 +211,12 @@ struct DevTests {
             DevBatchReview.canConfirm(plans, retention: Retention(), roots: DevRoots())
         }
         let first = plan("Development/site/dist", keep: "Code/copy/dist")
+        var review = DevBatchReview()
+        review.include(first)
         for path in ["Code/copy", "code/COPY/dist", "Code/copy/dist/assets",
                      "Development/site", "development/site/DIST", "Development/site/dist/assets"] {
             let other = plan(path, keep: "Independent/demo/dist")
+            check(review.isRecovery(other.item) == path.lowercased().hasPrefix("code/"), "Show a recovery notice for \(path)")
             check(!allowed([first, other]) && !allowed([other, first]), "Conflicting paths in either order: \(path)")
         }
         check(!allowed([plan("Code/site/dist", keep: "Code/site")]) &&
