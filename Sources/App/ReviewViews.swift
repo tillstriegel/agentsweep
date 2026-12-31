@@ -7,6 +7,7 @@ struct ReviewView: View {
     var body: some View {
         let caches = review.groups.filter { $0.id.kind == .cache }
         let history = review.groups.filter { $0.id.kind.needsOptIn }
+        let summary = review.summary
         VStack(spacing: 0) {
             PageHeader("Review cleanup", back: model.leaveReview) {
                 AgeMenu(model: model)
@@ -17,10 +18,9 @@ struct ReviewView: View {
                         Text("Caches").fontWeight(.semibold)
                         Spacer()
                         if !caches.isEmpty {
-                            let items = caches.flatMap(\.items)
-                            let all = items.allSatisfy { review.selection.contains($0.id) }
+                            let all = caches.allSatisfy { summary[$0].count == $0.space.count }
                             Button(all ? "Deselect caches" : "Select all caches") {
-                                model.select(items, !all)
+                                model.select(caches.flatMap(\.items), !all)
                             }
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.teal).buttonStyle(.plain)
@@ -30,7 +30,7 @@ struct ReviewView: View {
                         Text("No matching caches older than \(daysText(review.retention.days)).")
                             .hint().padding(.vertical, 5)
                     } else {
-                        groups(caches)
+                        groups(caches, summary: summary)
                         Text("Select a row to inspect individual files. Apps may download cached data again.").hint()
                     }
                     Hairline().padding(.vertical, 3)
@@ -53,20 +53,20 @@ struct ReviewView: View {
                         .disabled(history.isEmpty)
                     }
                     if review.historyEnabled && !history.isEmpty {
-                        groups(history)
+                        groups(history, summary: summary)
                         Text("Choose the logs or chats to include. Moving chat files can prevent you from resuming sessions.").hint()
                     } else if !history.isEmpty {
-                        Text("\(sizeText(history.flatMap(\.items).space.bytes)) protected. No logs or chats are selected.").hint()
+                        let protectedBytes = history.reduce(0) { $0 + $1.space.bytes }
+                        Text("\(sizeText(protectedBytes)) protected. No logs or chats are selected.").hint()
                     }
                 }
                 .padding(17)
             }
             Hairline()
-            let selected = review.selected
-            let chosen = selected.space
+            let chosen = summary.total
             VStack(spacing: 9) {
                 if review.historyEnabled {
-                    let sensitive = selected.filter { $0.kind.needsOptIn }.count
+                    let sensitive = summary.history.count
                     HStack {
                         Label(sensitive == 0 ? "Logs & chats unlocked" : "\(fileCount(sensitive)) from logs or chats",
                               systemImage: sensitive == 0 ? "lock.open" : "exclamationmark.triangle")
@@ -90,10 +90,10 @@ struct ReviewView: View {
         }
     }
 
-    private func groups(_ groups: [ItemGroup]) -> some View {
+    private func groups(_ groups: [ItemGroup], summary: Review.Summary) -> some View {
         VStack(spacing: 0) {
             ForEach(groups) { group in
-                let selected = group.items.filter { review.selection.contains($0.id) }
+                let selected = summary[group]
                 HStack(spacing: 5) {
                     SelectionBox(count: selected.count, total: group.items.count,
                                  label: group.id.agent.rawValue + " " + group.id.title) { checked in
@@ -114,9 +114,9 @@ struct ReviewView: View {
                                     .font(.system(size: 11)).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 2)
-                            Text(sizeText(selected.isEmpty ? group.space.bytes : selected.space.bytes))
+                            Text(sizeText(selected.count == 0 ? group.space.bytes : selected.bytes))
                                 .monospacedDigit().font(.system(size: 12))
-                                .help(selected.isEmpty ? "Available to review" : "Selected in this group")
+                                .help(selected.count == 0 ? "Available to review" : "Selected in this group")
                             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
                         }
                         .frame(minHeight: 50)
@@ -227,11 +227,11 @@ struct FilesView: View {
 
     var body: some View {
         let matching = query.isEmpty ? group.items : group.items.filter { $0.id.localizedCaseInsensitiveContains(query) }
-        let checked = matching.filter { review.selection.contains($0.id) }
-        let chosen = group.items.filter { review.selection.contains($0.id) }.space
+        let chosen = review.selectedSpace(in: group.items)
+        let checked = query.isEmpty ? chosen.count : review.selectedSpace(in: matching).count
         VStack(spacing: 0) {
             PageHeader(group.id.agent.rawValue + " · " + group.id.title, back: { model.screen = .review })
-            FileFilter(query: $query, matches: matching.count, checked: checked.count,
+            FileFilter(query: $query, matches: matching.count, checked: checked,
                        caption: "\(fileCount(matching.count)) · Largest first") {
                 model.select(matching, $0)
             }

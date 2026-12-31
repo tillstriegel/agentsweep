@@ -5,9 +5,9 @@ struct Confirmation: View {
     let review: Review
 
     var body: some View {
-        let chosen = review.selected
-        let total = chosen.space
-        let sensitive = chosen.filter { $0.kind.needsOptIn }.space
+        let summary = review.summary
+        let total = summary.total
+        let sensitive = summary.history
         VStack(spacing: 0) {
             PageHeader("Confirm cleanup", back: {
                 model.historyAcknowledged = false
@@ -15,12 +15,12 @@ struct Confirmation: View {
             })
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
-                    Text("Move \(fileCount(chosen.count)) to Trash?")
+                    Text("Move \(fileCount(total.count)) to Trash?")
                         .font(.system(size: 21, weight: .semibold))
                     Text("Close the affected agents first. Files that changed after the scan will be skipped.").hint()
                     VStack(spacing: 0) {
                         ForEach(review.groups) { group in
-                            let amount = group.items.filter { review.selection.contains($0.id) }.space
+                            let amount = summary[group]
                             if amount.count > 0 {
                                 HStack(spacing: 7) {
                                     AgentIcon(agent: group.id.agent, size: 22)
@@ -64,7 +64,7 @@ struct Confirmation: View {
                 Button("Cancel") { model.leaveReview() }.controlSize(.large).keyboardShortcut(.cancelAction)
                 PrimaryAction(title: "Move to Trash", detail: sizeText(total.bytes), destructive: true,
                               symbol: "trash", action: model.confirmMove)
-                    .disabled(chosen.isEmpty || (sensitive.count > 0 && !model.historyAcknowledged))
+                    .disabled(total.count == 0 || (sensitive.count > 0 && !model.historyAcknowledged))
             }
             .padding(16)
         }

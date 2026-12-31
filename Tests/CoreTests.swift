@@ -216,6 +216,25 @@ struct CoreTests {
         check(review.confirm(historyAcknowledged: true) == nil, "Forbid empty plans")
         print("PASS  History gate, acknowledgement, default selection and relocking")
 
+        let eligible = approved.items
+        for mask in 0..<(1 << eligible.count) {
+            var sample = review
+            sample.setHistoryEnabled(true)
+            let subset = eligible.indices.filter { mask & (1 << $0) != 0 }.map { eligible[$0] }
+            sample.select(subset, true)
+            for enabled in [true, false] {
+                sample.setHistoryEnabled(enabled)
+                let summary = sample.summary
+                let actual = sample.confirm(historyAcknowledged: true)?.items ?? []
+                check(summary.total == actual.space, "Selected size must match confirmation")
+                check(summary.history == actual.filter { $0.kind.needsOptIn }.space, "History size must match consent")
+                for group in sample.groups {
+                    check(summary[group] == actual.filter { ItemGroup.ID($0) == group.id }.space, "Group size must match selection")
+                }
+            }
+        }
+        print("PASS  Review totals match every subset of caches, logs and chats before and after relocking")
+
         var attempts: [String] = []
         let successful = Cleanup.run(cachePlan, now: scanDate, inspect: { Fingerprint.read(home + "/" + $0) },
                                      moveToTrash: { attempts.append($0) })
