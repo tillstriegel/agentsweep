@@ -192,6 +192,8 @@ struct DevArtifact: Identifiable, Equatable, Sendable {
 
     var needsCopy: Bool { !hasGeneratedFiles && kind != .docker }
     var canCompare: Bool { needsCopy || [.swift, .node, .next, .environment].contains(kind) }
+    // Archive stores can share individual packages even when their total file counts differ.
+    var comparesArchives: Bool { fileReview && needsCopy }
 
     func protection(at date: Date, retention: Retention) -> String? {
         if let blocked { return blocked }

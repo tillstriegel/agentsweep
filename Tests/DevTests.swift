@@ -47,6 +47,7 @@ struct DevTests {
         try discovery()
         try skippedFolders()
         recoveryPaths()
+        comparisonLimit()
         try projects()
         try changed()
         try git()
@@ -197,6 +198,24 @@ struct DevTests {
         check(allowed([first, plan("Code/copy/dist-tools", keep: "Code/copy/dist")]),
               "Two projects can keep the same copy without a prefix collision")
         print("PASS  Recovery folders, ancestors and descendants remain protected in any order")
+    }
+
+    private static func comparisonLimit() {
+        func candidate(_ id: Int, kind: DevKind = .node, count: Int = 24) -> DevArtifact {
+            DevArtifact(path: "Development/project-\(id)/node_modules", kind: kind, space: Space(bytes: 2048, count: count),
+                        latest: .distantPast, device: 1, inode: ino_t(id), blocked: nil)
+        }
+        let folders = (1...30).map { candidate($0) }
+        let extras = [candidate(51, kind: .dist), candidate(52, count: 1000)]
+        var visits = 0
+        let matches = DevVerifier.peers(for: folders[0], in: extras + folders) { item in
+            visits += 1
+            return item.inode > 3
+        }
+        check(matches == Array(folders[3..<15]) && visits == 14, "Limit the search to 12 usable copies in inventory order")
+        let copy = candidate(3, kind: .pip, count: 100)
+        check(DevVerifier.peers(for: candidate(1, kind: .pip), in: [copy]) == [copy],
+              "Archive stores of different sizes can still share packages")
     }
 
     private static func projects() throws {

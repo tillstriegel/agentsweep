@@ -132,19 +132,26 @@ struct DevVerifier {
         return DevPlan(item: item, retention: retention, roots: disk.roots, reference: reference, proof: proof)
     }
 
-    static func peers(for item: DevArtifact, in candidates: [DevArtifact]) -> [DevArtifact] {
-        let archive = item.fileReview && item.needsCopy
+    static func peers(for item: DevArtifact, in candidates: [DevArtifact],
+                      allowing: (DevArtifact) -> Bool = { _ in true }) -> [DevArtifact] {
         let name = (item.path as NSString).lastPathComponent
-        return candidates.filter { candidate in
-            guard candidate.kind == item.kind, candidate.path != item.path, candidate.inode != item.inode else { return false }
-            if archive { return true }
-            return candidate.space.count == item.space.count &&
-                (item.kind.isManagerStore || (candidate.path as NSString).lastPathComponent == name)
+        var matches: [DevArtifact] = []
+        for candidate in candidates {
+            guard candidate.kind == item.kind, candidate.path != item.path, candidate.inode != item.inode else { continue }
+            if !item.comparesArchives {
+                guard candidate.space.count == item.space.count,
+                      item.kind.isManagerStore || (candidate.path as NSString).lastPathComponent == name else { continue }
+            }
+            guard allowing(candidate) else { continue }
+            matches.append(candidate)
+            if matches.count == 12 { break }
         }
+        return matches
     }
 
     // Prefer local regeneration. A separate build is a fallback for whole folders.
-    func findMatch(_ item: DevArtifact, in candidates: [DevArtifact]) throws -> DevPlan {
+    func findMatch(_ item: DevArtifact, in candidates: [DevArtifact],
+                   allowing: (DevArtifact) -> Bool = { _ in true }) throws -> DevPlan {
         var failure = ReviewBlock.notVerified
         if !item.needsCopy {
             do { return try verify(item) }
@@ -153,15 +160,14 @@ struct DevVerifier {
                 failure = reason
             }
         }
-        let archive = item.fileReview && item.needsCopy
-        if !archive && !retention.permits(.cache, modified: item.latest, at: now) { throw ReviewBlock.recent }
-        let peers = Self.peers(for: item, in: candidates)
+        if !item.comparesArchives && !retention.permits(.cache, modified: item.latest, at: now) { throw ReviewBlock.recent }
+        let peers = Self.peers(for: item, in: candidates, allowing: allowing)
         // A missing recipe will fail for every peer. Test it once before comparing
         // virtual environments, including ones that only contained newer bytecode.
         if !peers.isEmpty && item.kind == .environment {
             _ = try BuildInputs.read(for: .environment, parent: (item.path as NSString).deletingLastPathComponent, disk: disk)
         }
-        for other in peers.prefix(12) {
+        for other in peers {
             do { return try verify(item, reference: other.path) }
             catch let reason as ReviewBlock {
                 if [.recent, .tracked, .inUse, .changed, .unsupported].contains(reason) { throw reason }

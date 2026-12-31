@@ -88,7 +88,9 @@ extension DevVerifier {
         // check must not offer a copy that an earlier result needs.
         var result = previous
         let finished = Set(previous.plans.map(\.item.id) + previous.kept.map(\.id))
-        let byKind = Dictionary(grouping: inventory, by: \.kind)
+        // A whole folder can only match another with the same number of files.
+        // Keep the original inventory order within each bucket for the 12-copy limit.
+        let byCount = Dictionary(grouping: inventory.lazy.filter(\.canCompare), by: \.space.count)
         var pending: [DevKind: [DevArtifact]] = [:]
         for item in items {
             if Task.isCancelled { return result }
@@ -130,8 +132,10 @@ extension DevVerifier {
                         } else if result.isRecovery(sorted[index]) {
                             result.keep(sorted[index], ReviewBlock.recovery.message)
                         } else {
-                            let peers = (byKind[kind] ?? []).filter(result.canUseAsCopy)
-                            result.include(try findMatch(sorted[index], in: peers))
+                            let item = sorted[index]
+                            let candidates = item.comparesArchives ? inventory : byCount[item.space.count] ?? []
+                            let plan = try findMatch(item, in: candidates, allowing: result.canUseAsCopy)
+                            result.include(plan)
                         }
                     }
                 } catch is CancellationError { return result }

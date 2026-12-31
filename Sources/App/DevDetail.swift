@@ -7,7 +7,7 @@ struct DevDetail: View {
 
     var body: some View {
         let block = item.protection(at: Date(), retention: model.retention)
-        let hasPeer = !DevVerifier.peers(for: item, in: dev.inventory?.items ?? []).isEmpty
+        let hasPeer = item.needsCopy && !DevVerifier.peers(for: item, in: dev.inventory?.items ?? []).isEmpty
         VStack(spacing: 0) {
             PageHeader(item.kind.rawValue, back: { dev.leaveItem(item) }) {
                 if item.kind != .docker {
