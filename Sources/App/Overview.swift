@@ -61,45 +61,14 @@ struct DashboardHeader: View {
 
 struct Overview: View {
     let model: SweepModel
+    let compact: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             DashboardHeader(model: model, development: false)
 
             if let inventory = model.inventory {
-                StorageSummary(
-                    usage: inventory.usage, freeBytes: inventory.freeBytes,
-                    partial: model.measuringOther, change: model.change
-                )
-                .padding(.horizontal, 19)
-                .padding(.top, 4)
-                .padding(.bottom, 17)
-                Hairline()
-                HStack {
-                    SectionLabel(inventory.agents.count == 1 ? "1 source" : "\(inventory.agents.count) sources")
-                    Spacer()
-                    switch model.scan {
-                    case .failed:
-                        Text("Scan failed · Showing last scan").foregroundStyle(.orange)
-                    case .stopped:
-                        Text("Stopped · Showing last scan").foregroundStyle(.secondary)
-                    case .scanning(let progress):
-                        Text(progress).foregroundStyle(.secondary).monospacedDigit()
-                    case .idle where !inventory.incomplete.isEmpty:
-                        Button {
-                            model.screen = .limits
-                        } label: {
-                            Label("Partial scan", systemImage: "exclamationmark.triangle")
-                        }
-                        .foregroundStyle(.orange).buttonStyle(.plain)
-                    case .idle:
-                        Text("Scanned \(inventory.date.formatted(date: .omitted, time: .shortened))")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .font(.system(size: 11))
-                .padding(.horizontal, 20)
-                .padding(.vertical, 11)
+                if !compact || inventory.agents.isEmpty { summary(inventory) }
                 if inventory.agents.isEmpty {
                     if case .scanning(let progress) = model.scan {
                         Placeholder(symbol: "magnifyingglass", title: "Checking storage", message: progress)
@@ -109,6 +78,7 @@ struct Overview: View {
                     }
                 } else {
                     ScrollView {
+                        if compact { VStack(spacing: 0) { summary(inventory) } }
                         LazyVStack(spacing: 0) {
                             ForEach(inventory.agents) { entry in
                                 AgentRow(usage: entry, eligible: model.cacheByAgent[entry.agent] ?? Space()) {
@@ -160,6 +130,36 @@ struct Overview: View {
             }
         }
     }
+
+    @ViewBuilder private func summary(_ inventory: Inventory) -> some View {
+        StorageSummary(usage: inventory.usage, freeBytes: inventory.freeBytes, partial: model.measuringOther,
+                       change: model.change, compact: compact)
+            .padding(.horizontal, 19).padding(.top, 4).padding(.bottom, compact ? 9 : 17)
+        Hairline()
+        HStack {
+            SectionLabel(inventory.agents.count == 1 ? "1 source" : "\(inventory.agents.count) sources")
+            Spacer()
+            switch model.scan {
+            case .failed:
+                Text("Scan failed · Showing last scan").foregroundStyle(.orange)
+            case .stopped:
+                Text("Stopped · Showing last scan").foregroundStyle(.secondary)
+            case .scanning(let progress):
+                Text(progress).foregroundStyle(.secondary).monospacedDigit()
+            case .idle where !inventory.incomplete.isEmpty:
+                Button {
+                    model.screen = .limits
+                } label: {
+                    Label("Partial scan", systemImage: "exclamationmark.triangle")
+                }
+                .foregroundStyle(.orange).buttonStyle(.plain)
+            case .idle:
+                Text("Scanned \(inventory.date.formatted(date: .omitted, time: .shortened))")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 11)).padding(.horizontal, 20).padding(.vertical, compact ? 7 : 11)
+    }
 }
 
 struct Placeholder: View {
@@ -185,8 +185,20 @@ struct StorageSummary: View {
     var change: Int64? = nil
     var comparisonDate: Date? = nil
     var categoryChanges: [Int64]? = nil
+    var compact = false
 
     var body: some View {
+        let chart = StorageChart(labels: ["Caches", "Logs & chats", "View only"],
+                                 sizes: [usage.caches.bytes, usage.history.bytes, usage.other.bytes], changes: categoryChanges)
+        if compact {
+            let note = partial ? "Measured so far" : freeBytes.map { sizeText($0) + " free" } ?? fileCount(usage.total.count)
+            CompactSummary(total: usage.total.bytes, note: note, chart: chart)
+        } else {
+            details(chart)
+        }
+    }
+
+    private func details(_ chart: StorageChart) -> some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -216,9 +228,27 @@ struct StorageSummary: View {
                 }
             }
 
-            StorageChart(labels: ["Caches", "Logs & chats", "View only"],
-                         sizes: [usage.caches.bytes, usage.history.bytes, usage.other.bytes], changes: categoryChanges)
+            chart
         }
+    }
+}
+
+struct CompactSummary: View {
+    let total: Int64
+    let note: String
+    let chart: StorageChart
+
+    var body: some View {
+        DisclosureGroup {
+            VStack(spacing: 10) { chart }.padding(.vertical, 8)
+        } label: {
+            HStack {
+                Text(sizeText(total)).font(.system(size: 19, weight: .semibold, design: .rounded))
+                Spacer()
+                Text(note).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+        }
+        .help("Show the storage breakdown")
     }
 }
 

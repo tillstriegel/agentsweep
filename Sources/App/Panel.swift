@@ -4,6 +4,7 @@ struct Panel: View {
     let model: SweepModel
     var height: CGFloat = 600
     static let width: CGFloat = 404
+    private var compact: Bool { height < 490 }
 
     var body: some View {
         content
@@ -15,8 +16,8 @@ struct Panel: View {
 
     @ViewBuilder private var content: some View {
         switch model.screen {
-        case .overview: Overview(model: model)
-        case .development: DevView(model: model)
+        case .overview: Overview(model: model, compact: compact)
+        case .development: DevView(model: model, compact: compact)
         case .activity: ActivityView(model: model)
         case .details(let agent, let fromActivity):
             if let entry = model.inventory?.agents.first(where: { $0.agent == agent }) {
@@ -24,7 +25,7 @@ struct Panel: View {
             } else if fromActivity {
                 ActivityView(model: model)
             } else {
-                Overview(model: model)
+                Overview(model: model, compact: compact)
             }
         case .review:
             if let review = model.review { ReviewView(model: model, review: review) }

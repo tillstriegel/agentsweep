@@ -230,8 +230,10 @@ struct Preview {
             }
             model.finishSampleScan?(inventory)
             try render("overview")
+            try render("overview-small", height: 360)
             model.refresh()
             try render("scanning")
+            try render("scanning-small", height: 360)
             model.stopScan()
             try render("previous")
             model.refresh()
@@ -319,6 +321,7 @@ struct Preview {
             try render("details")
             model.beginReview()
             try render("review")
+            try render("review-small", height: 360)
             model.showConfirmation()
             try render("confirm")
             model.screen = .review
@@ -331,6 +334,7 @@ struct Preview {
             model.select(group.items, true)
             model.showConfirmation()
             try render("history")
+            try render("history-small", height: 360)
             model.closePanel()
             precondition(model.review == nil && !model.historyAcknowledged)
             model.checkForUpdates = {}

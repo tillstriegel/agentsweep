@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DevView: View {
     let model: SweepModel
+    let compact: Bool
     private var dev: DevModel { model.development }
 
     var body: some View {
@@ -66,7 +67,7 @@ struct DevView: View {
                                 }
                                 Text("Scanned \(inventory.date.formatted(date: .omitted, time: .shortened))")
                                     .foregroundStyle(.secondary)
-                            }.font(.system(size: 11)).padding(.horizontal, 20).padding(.vertical, 11)
+                            }.font(.system(size: 11)).padding(.horizontal, 20).padding(.vertical, compact ? 7 : 11)
                         }
                         LazyVStack(spacing: 0) {
                             ForEach(dev.groups) { group in
@@ -122,7 +123,7 @@ struct DevView: View {
         return "\(group.items.count.formatted()) folders"
     }
 
-    private func summary(_ inventory: DevInventory) -> some View {
+    @ViewBuilder private func summary(_ inventory: DevInventory) -> some View {
         let splits = dev.groups.reduce(into: [Int64](repeating: 0, count: 3)) { parts, group in
             switch group.kind {
             case .node, .environment: parts[0] += group.space.bytes
@@ -132,14 +133,22 @@ struct DevView: View {
         }
         let total = splits.reduce(0, +)
         let labels = ["Dependencies", "Builds", "Tool caches"]
-        return VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(sizeText(total)).font(.system(size: 34, weight: .semibold, design: .rounded))
-                Text("Measured in \(inventory.items.count.formatted()) locations, including protected files")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+        let chart = StorageChart(labels: labels, sizes: splits)
+        let count = inventory.items.count == 1 ? "1 location" : "\(inventory.items.count.formatted()) locations"
+        if compact {
+            CompactSummary(total: total, note: count + " · includes protected files", chart: chart)
+                .padding(.horizontal, 19).padding(.top, 4).padding(.bottom, 9)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(sizeText(total)).font(.system(size: 34, weight: .semibold, design: .rounded))
+                    Text("Measured in \(count), including protected files")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                chart
             }
-            StorageChart(labels: labels, sizes: splits)
-        }.padding(.horizontal, 19).padding(.top, 3).padding(.bottom, 15)
+            .padding(.horizontal, 19).padding(.top, 3).padding(.bottom, 15)
+        }
     }
 }
 
