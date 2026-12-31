@@ -34,9 +34,13 @@ struct DevPlan: Equatable, Sendable {
     // A changed input or a different set of eligible files must invalidate the plan.
     func selectingFiles(_ paths: Set<String>) -> Self? {
         guard case .files(let files) = proof, !paths.isEmpty else { return nil }
+        var unmatched = paths
         var amount = Space()
-        for file in files where paths.contains(file.path) { amount.add(file.fingerprint.bytes) }
-        guard amount.count == paths.count else { return nil }
+        for file in files where paths.contains(file.path) {
+            guard unmatched.remove(file.path) != nil else { return nil }
+            amount.add(file.fingerprint.bytes)
+        }
+        guard unmatched.isEmpty else { return nil }
         var copy = self
         copy.selectedFiles = amount.count == files.count ? nil : paths
         copy.space = amount

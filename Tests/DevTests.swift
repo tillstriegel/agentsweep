@@ -599,6 +599,11 @@ struct DevTests {
               "Keep fetch data, invalid packs and unknown files")
         check(plan.selectingFiles([]) == nil && plan.selectingFiles([calls[0], webpack + "/1.pack"]) == nil,
               "Reject empty selections and unverified paths")
+        guard case .files(let packs) = plan.proof else { fatalError("Expected verified cache files") }
+        let repeated = DevPlan(item: plan.item, retention: plan.retention, roots: plan.roots, reference: plan.reference,
+                               proof: .files([packs[0], packs[0]]))
+        check(repeated.selectingFiles([calls[0]]) == nil && repeated.selectingFiles(Set(calls)) == nil,
+              "A duplicate path cannot stand in for an unverified file even if the counts match")
         let selection = plan.selectingFiles([calls[1]])!
         check(selection.selectingFiles(Set(calls)) == plan, "Editing a selection preserves the complete proof")
         var partialMoves: [String] = []
