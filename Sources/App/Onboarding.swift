@@ -8,6 +8,7 @@ struct OnboardingView: View {
     @AccessibilityFocusState private var headingFocused: Bool
 
     private var isPreview: Bool { model.onboardingStep == .preview }
+    private var readableSecondary: Color { Theme.adaptive(0x50545A, 0xC2C5CA) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,14 +16,14 @@ struct OnboardingView: View {
                 Image(nsImage: Artwork.image(size: 24)).accessibilityHidden(true)
                 Text("AgentSweep setup").font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Text(isPreview ? "1 of 2" : "2 of 2").monospacedDigit().foregroundStyle(.secondary)
+                Text(isPreview ? "1 of 2" : "2 of 2").monospacedDigit().foregroundStyle(readableSecondary)
                     .accessibilityLabel(isPreview ? "Step 1 of 2" : "Step 2 of 2")
             }
             .padding(.horizontal, 17)
             .frame(height: 48)
             Hairline()
             ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
+                VStack(alignment: .leading, spacing: 12) {
                     Text(isPreview ? "See what’s taking up space" : "You’re in control")
                         .font(.system(size: 23, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
@@ -30,7 +31,8 @@ struct OnboardingView: View {
                     if isPreview { preview } else { privacy }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(17)
+                .padding(.horizontal, 17)
+                .padding(.vertical, 12)
             }
             Hairline()
             HStack(spacing: 14) {
@@ -54,33 +56,31 @@ struct OnboardingView: View {
     }
 
     private var preview: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            Text("Use the broom in your menu bar to measure agent and development storage, then review what can go.").foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    SectionLabel("Example · No files scanned")
-                    Spacer()
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Measure agent and development storage from the menu bar, then review what can go.").foregroundStyle(readableSecondary)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Example · No files scanned").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(readableSecondary)
                 Hairline().accessibilityHidden(true)
                 Label(showsHistory ? "Logs & chats stay locked" : "Older caches ready to review",
                       systemImage: showsHistory ? "lock.fill" : "externaldrive")
                     .font(.system(size: 14, weight: .semibold))
                 Text(showsHistory ? "You choose whether to include old logs and chats each time."
-                     : "Example: 640 MB in old Codex caches. A review lets you inspect individual files first.")
-                    .foregroundStyle(.secondary)
+                     : "640 MB in old Codex caches. Inspect files before choosing what to move.")
+                    .foregroundStyle(readableSecondary)
                 Button(showsHistory ? "Show cache example" : "Show locked history example") { showsHistory.toggle() }
             }
-            .padding(14).card()
+            .padding(12).card()
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
     private var privacy: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             tip("hand.raised", "No Accessibility or Full Disk Access needed",
                 "AgentSweep checks supported local folders it can already read. It leaves inaccessible items alone.")
-            tip("lock.shield", "Local by design", "Agent scans read file names and metadata, not conversation contents. Development checks may read source and cache files to verify they can be rebuilt.")
-            tip("checkmark.circle", "Review before anything moves", "A scan never cleans up. Inspect the selection and confirm before files are moved.")
+            tip("lock.shield", "Local by design", "Agent scans read file names and metadata, not conversation contents. Development checks may read source and cache files to verify rebuilds.")
+            tip("checkmark.circle", "Review before anything moves", "Scans don’t clean up. Review and confirm before moving files.")
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -93,7 +93,7 @@ struct OnboardingView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).fontWeight(.semibold)
-                Text(detail).foregroundStyle(.secondary)
+                Text(detail).foregroundStyle(readableSecondary)
             }
             Spacer(minLength: 0)
         }
