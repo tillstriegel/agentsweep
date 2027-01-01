@@ -291,7 +291,7 @@ private struct DevPartialScan: View {
     private func explanation(_ reason: DevScanIssue.Reason) -> String {
         switch reason {
         case .addedFolder: "This added folder is missing or unavailable. Check its location or remove the entry in Scan folders."
-        case .unavailable: "Could not read the entire folder. Check access and try again."
+        case .unavailable: "Could not read the entire folder. If it’s temporarily unavailable, check it in Finder and scan again. Otherwise, you can leave it out."
         case .depth: "This folder is beyond the 16-level search limit."
         }
     }

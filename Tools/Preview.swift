@@ -373,6 +373,11 @@ struct Preview {
             model.checkForUpdates = {}
             model.screen = .settings(fromDevelopment: false)
             try render("settings")
+            model.showOnboarding()
+            try render("tour-preview", height: 360)
+            model.showOnboardingStep(.privacy)
+            try render("tour-privacy", height: 450)
+            model.finishOnboarding()
             model.screen = .done(Outcome(moved: Space(bytes: 370_000_000, count: 210), changed: 2, failures: 1))
             try render("result")
             model.screen = .overview

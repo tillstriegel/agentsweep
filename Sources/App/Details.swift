@@ -109,16 +109,24 @@ struct LimitsView: View {
             PageHeader("Partial scan", back: { model.screen = .overview })
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Some locations could not be fully measured. They may be linked, offline or inaccessible. Totals include only files the scan could check.").hint()
+                    Text("Some locations could not be fully measured. They may be linked, offline or inaccessible. Totals only include files AgentSweep could check.").hint()
                     ForEach(model.inventory?.incomplete ?? []) { source in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(source.agent.rawValue + " · " + source.title).fontWeight(.medium)
                             Text("~/" + source.root).hint().textSelection(.enabled)
                         }
                     }
+                    Text("If a folder is temporarily unavailable, make it available in Finder and scan again. You can leave private folders out and keep using the measured results.").hint()
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(18)
             }
+            Hairline()
+            PrimaryAction(title: "Scan again", symbol: "arrow.clockwise") {
+                model.screen = .overview
+                model.refresh()
+            }
+            .padding(16)
         }
     }
 }
@@ -164,6 +172,7 @@ struct SettingsView: View {
                     .padding(14).card()
                     VStack(alignment: .leading, spacing: 12) {
                         Label("How cleanup works", systemImage: "lock.shield").fontWeight(.semibold)
+                        Button("Replay setup tour") { model.showOnboarding() }
                         Text("AgentSweep saves settings, added folders and up to 30 days of agent size totals on this Mac.")
                         Text("Logs and chats need your permission for each review. They must be older than \(daysText(model.retention.historyDays)). Shared history files and databases stay in place.")
                         Text("Development checks use local file contents and installed tools to verify rebuilds. Shared disk blocks can affect size estimates.")
