@@ -3,7 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 mkdir -p .build/Modules
-target="$(uname -m)-apple-macosx14.0"
+arch="$(uname -m)"
+target="$arch-apple-macosx14.0"
 compiler=(swiftc -swift-version 6 -target "$target" -module-cache-path .build/Modules -whole-module-optimization)
 core=(Sources/Core/*.swift)
 development=(Sources/Development/*.swift)
@@ -13,6 +14,14 @@ case "${1:-release}" in
     test)
         "${compiler[@]}" "${core[@]}" Tests/CoreTests.swift -o .build/tests
         .build/tests
+        # Xcode can cache a text reference to a prebuilt module. Compile a
+        # binary fixture from the installed SDK so both toolchains test the same format.
+        sdk="$(xcrun --sdk macosx --show-sdk-path)"
+        interfaces="$sdk/System/Library/Frameworks/CryptoKit.framework/Modules/CryptoKit.swiftmodule"
+        input="$interfaces/$arch-apple-macos.swiftinterface"
+        if [[ "$arch" == arm64 && ! -f "$input" ]]; then input="$interfaces/arm64e-apple-macos.swiftinterface"; fi
+        swiftc -frontend -compile-module-from-interface "$input" -module-name CryptoKit \
+            -target "$target" -sdk "$sdk" -module-cache-path .build/Modules -o .build/TestCryptoKit.swiftmodule
         "${compiler[@]}" "${core[@]}" "${development[@]}" Tests/DevTests.swift -o .build/dev-tests
         .build/dev-tests
         ;;

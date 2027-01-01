@@ -121,7 +121,7 @@ Use a Mac with Swift 6 and the macOS SDK. The release build downloads and verifi
 ./build.sh release
 ```
 
-- `test` uses synthetic data and fresh, small file fixtures under `.build/TestHomes`. It leaves the fixtures in place.
+- `test` uses synthetic data and compiles a sample CryptoKit module from the installed macOS SDK. It leaves the test files under `.build/TestHomes` in place.
 - `scan --verify` reports local aggregate sizes and rechecks eligible cache metadata. It prints no file names. Omit `--verify` to skip the second pass.
 - `dev-scan` measures project folders and tool caches without querying Docker. Add `--verify` to check up to ten locations per supported compiler cache type and query the local uv and pnpm store paths with writes and network access disabled. It reports aggregate results only.
 - `dev-scan --review` checks all discovered locations without moving files, pruning stores or starting Docker. It reports timings, verified amounts and reasons for exclusions without printing project paths.

@@ -421,17 +421,12 @@ struct DevTests {
         try f.put("Development/code/__pycache__/missing.cpython-39.pyc", pyc)
         try f.put("Development/code/__pycache__/demo.cpython-39.opt-1.pyc", "broken")
         try f.put("Development/code/__pycache__/demo.cpython-315.pyc", pyc)
-        let modules = FileManager.default.currentDirectoryPath + "/.build/Modules"
-        // SwiftOnoneSupport can be smaller than the minimum accepted module.
-        // Use the full CryptoKit module built for this test and a short copy.
-        guard let moduleName = try FileManager.default.contentsOfDirectory(atPath: modules)
-            .first(where: { $0.hasPrefix("CryptoKit-") && $0.hasSuffix(".swiftmodule") }) else {
-            fatalError("Missing CryptoKit module in the test build cache")
-        }
-        let module = try Data(contentsOf: URL(fileURLWithPath: modules + "/" + moduleName))
+        let moduleName = "CryptoKit-1234567890.swiftmodule"
+        let module = try Data(contentsOf: URL(fileURLWithPath: ".build/TestCryptoKit.swiftmodule"))
         for root in ["Library/Developer/Xcode/DerivedData/ModuleCache.noindex", "Development/swift/.build/Modules"] {
             try f.put(root + "/" + moduleName, module)
             try f.put(root + "/CryptoKit-1111111111.swiftmodule", module.prefix(16_384))
+            try f.put(root + "/CryptoKit-2222222222.swiftmodule", "---\nmodule: CryptoKit.swiftinterface\n")
             try f.put(root + "/PrivateThing-1111111111.swiftmodule", module)
             try f.put(root + "/Swift-1111111111.swiftmodule", "not a module")
             try f.put(root + "/Swift-2222222222.swiftmodule", Data([0xe2, 0x9c, 0xa8, 0x0e]) + Data(repeating: 33, count: 8192))

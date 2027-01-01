@@ -12,25 +12,10 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Test scan boundaries, review and simulated cleanup
-        id: scan
-        run: ./build.sh test
-      - name: Identify the SDK and compiler modules after a failed scan test
-        if: failure() && steps.scan.outcome == 'failure'
         run: |
           swiftc --version
           xcrun --show-sdk-path
-          xcrun --find swiftc
-          for sdk in /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk; do
-            if [[ -d "$sdk" ]]; then
-              ls "$sdk/System/Library/Frameworks/CryptoKit.framework/Modules/CryptoKit.swiftmodule" || echo "Missing CryptoKit interface in $sdk"
-            fi
-          done
-          for module in .build/Modules/{CryptoKit,SwiftOnoneSupport}-*.swiftmodule; do
-            [[ -f "$module" ]] || continue
-            wc -c "$module"
-            od -An -tx1 -N4 "$module"
-            head -c 131072 "$module" | LC_ALL=C grep -aoE 'Apple Swift version|[.]swiftinterface|CryptoKit|SwiftOnoneSupport' | sort -u || echo "No module markers found"
-          done
+          ./build.sh test
       - name: Check Python bytecode with the installed Apple compiler
         run: ./build.sh compiler-test
       - name: Build signed development bundle
