@@ -8,6 +8,15 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <link>https://github.com/tillstriegel/agentsweep/releases</link>
         <sparkle:bundleIdentifier>local.agentsweep.AgentSweep</sparkle:bundleIdentifier>
         <item>
+            <title>1.4.1</title>
+            <pubDate>Fri, 01 Jan 2027 20:25:05 +0100</pubDate>
+            <sparkle:version>6</sparkle:version>
+            <sparkle:shortVersionString>1.4.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/tillstriegel/agentsweep/releases/download/v1.4.1/AgentSweep-macOS.zip" length="3251551" type="application/octet-stream" sparkle:edSignature="Dr+1SjREqzXq2ij5Axwp5jeHAiCz5lYxVfrBUm/C5/n5U6yDE6sGT49LjJzwDs7gAJu6gTDJllFr5rYdOWr8Ag=="/>
+        </item>
+        <item>
             <title>1.4.0</title>
             <pubDate>Fri, 01 Jan 2027 13:46:24 +0100</pubDate>
             <sparkle:version>5</sparkle:version>
@@ -44,18 +53,9 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 ]]></description>
             <enclosure url="https://github.com/tillstriegel/agentsweep/releases/download/v1.3.0/AgentSweep-macOS.zip" length="3119577" type="application/octet-stream" sparkle:edSignature="sY6FRlYhBEQ4+BjmsUHMx9LE6yPkbGetwpgnCeqZjX/y3a7balcf8FnC1WUtQTCjcJIsEAK50NALREJC3fVNBQ=="/>
         </item>
-        <item>
-            <title>1.2.0</title>
-            <pubDate>Sun, 27 Dec 2026 14:32:11 +0100</pubDate>
-            <sparkle:version>3</sparkle:version>
-            <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/tillstriegel/agentsweep/releases/download/v1.2.0/AgentSweep-macOS.zip" length="3014244" type="application/octet-stream" sparkle:edSignature="V9gO6ihaCvozndEfD3vLrzeTRv9WWfcAaPKyJaaByPmhH4wEOUolHuxoYTM00mZ4mzv+EFLZInYEfVl9iWFUBA=="/>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: 71WDbTl4iCRUi/hB9CIIxfFbNSw5kdX0XaFs7wK9UHmm5tv6SBrEG6JLOsPKJ8ZMv6fG0HVlAvOcdmFcqgqtDQ==
+edSignature: ocEPw/WpH/EJAfCuInl0ZsV4vfXgKdXdWar6liZuk/EdeSgzXqQdebbCmTTzHWKglrlWDpEwWMr7CSoZq2GAAw==
 length: 4042
 -->
