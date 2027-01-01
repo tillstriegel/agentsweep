@@ -3,8 +3,12 @@ import Observation
 
 enum Screen {
     case overview, development, details(Agent, fromActivity: Bool = false), activity
-    case settings(fromDevelopment: Bool), limits, review, files(ItemGroup.ID)
+    case settings(fromDevelopment: Bool), onboarding, limits, review, files(ItemGroup.ID)
     case confirmation, moving, done(Outcome)
+}
+
+enum OnboardingStep: Equatable {
+    case preview, privacy
 }
 
 enum AgentScan: Equatable {
@@ -15,6 +19,10 @@ enum AgentScan: Equatable {
 @Observable
 final class SweepModel {
     var screen: Screen = .overview
+    private(set) var onboardingStep: OnboardingStep = .preview
+    private(set) var onboardingPending: Bool
+    @ObservationIgnored private var onboardingReturn: Screen = .overview
+    static let onboardingKey = "hasSeenAgentSweepTour"
     let development: DevModel
     private(set) var inventory: Inventory?
     private(set) var cacheByAgent: [Agent: Space] = [:]
@@ -59,11 +67,48 @@ final class SweepModel {
         intervalMinutes = defaults?.object(forKey: "intervalMinutes") as? Int ?? 60
         menuSize = defaults?.bool(forKey: "menuSize") ?? false
         retention = Retention(days: defaults?.integer(forKey: "days") ?? 7)
-        history = UsageHistory(saved: defaults?.data(forKey: "usageByDay"))
+        let savedHistory = defaults?.data(forKey: "usageByDay")
+        history = UsageHistory(saved: savedHistory)
+        // Existing installations that already have local scan history can replay the tour in Settings.
+        onboardingPending = defaults != nil && defaults?.bool(forKey: Self.onboardingKey) != true && savedHistory == nil
+    }
+
+    /// The launch and tour completion share the ordinary startup scan path.
+    func startAtLaunch() {
+        if onboardingPending { screen = .onboarding }
+        else { startLaunchScans() }
+    }
+
+    private func startLaunchScans() {
+        if inventory == nil { refresh() }
+        development.scanIfDue(minutes: intervalMinutes)
+    }
+
+    func showOnboarding() {
+        guard case .settings(let fromDevelopment) = screen else { return }
+        onboardingReturn = .settings(fromDevelopment: fromDevelopment)
+        onboardingStep = .preview
+        screen = .onboarding
+    }
+
+    func showOnboardingStep(_ step: OnboardingStep) {
+        guard case .onboarding = screen else { return }
+        onboardingStep = step
+    }
+
+    func finishOnboarding() {
+        guard case .onboarding = screen else { return }
+        screen = onboardingReturn
+        onboardingStep = .preview
+        if onboardingPending {
+            onboardingPending = false
+            defaults?.set(true, forKey: Self.onboardingKey)
+            startLaunchScans()
+        }
     }
 
     func scanIfDue() {
-        guard intervalMinutes > 0, review == nil, !development.executing else { return }
+        guard !onboardingPending, intervalMinutes > 0, review == nil, !development.executing else { return }
         development.scanIfDue(minutes: intervalMinutes)
         if let lastAttempt, -lastAttempt.timeIntervalSinceNow < Double(intervalMinutes) * 60 { return }
         refresh()
@@ -86,7 +131,7 @@ final class SweepModel {
 
     func refresh() {
         if case .scanning = scan { return }
-        guard moveTask == nil, review == nil else { return }
+        guard !onboardingPending, moveTask == nil, review == nil else { return }
         lastAttempt = Date()
         scan = .scanning("Checking folders…")
         scanNumber += 1
@@ -218,7 +263,7 @@ final class SweepModel {
 
     func closePanel() {
         switch screen {
-        case .moving, .done: return
+        case .moving, .done, .onboarding: return
         case .development: development.close()
         default:
             historyAcknowledged = false

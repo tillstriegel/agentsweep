@@ -8,7 +8,7 @@ target="$arch-apple-macosx14.0"
 compiler=(swiftc -swift-version 6 -target "$target" -module-cache-path .build/Modules -whole-module-optimization)
 core=(Sources/Core/*.swift)
 development=(Sources/Development/*.swift)
-views=(Sources/App/{Model,Artwork,Components,Overview,Activity,Details,ReviewViews,Panel,Confirmation,DevModel,DevView,DevDetail}.swift)
+views=(Sources/App/{Model,Artwork,Components,Onboarding,Overview,Activity,Details,ReviewViews,Panel,Confirmation,DevModel,DevView,DevDetail}.swift)
 
 case "${1:-release}" in
     test)
@@ -24,6 +24,9 @@ case "${1:-release}" in
             -target "$target" -sdk "$sdk" -module-cache-path .build/Modules -o .build/TestCryptoKit.swiftmodule
         "${compiler[@]}" "${core[@]}" "${development[@]}" Tests/DevTests.swift -o .build/dev-tests
         .build/dev-tests
+        "${compiler[@]}" -D DEV_PREVIEW "${core[@]}" "${development[@]}" \
+            Sources/App/{Model,DevModel,Trash}.swift Tests/OnboardingTests.swift -o .build/onboarding-tests
+        .build/onboarding-tests
         ;;
     scan)
         "${compiler[@]}" -O Sources/Core/{Catalog,Directory,Inventory,Rules,Scanner}.swift Tools/Scan.swift -o .build/scan

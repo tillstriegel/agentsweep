@@ -100,6 +100,16 @@ struct MenuSmoke {
             precondition(updateChecks == 0)
             try await click(164, content.bounds.height - 27)
             precondition(updateChecks == 1)
+            model.showOnboarding()
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(220, content.bounds.height - 34)
+            precondition(model.onboardingStep == .privacy)
+            try await click(33, content.bounds.height - 34)
+            precondition(model.onboardingStep == .preview)
+            try await click(220, content.bounds.height - 34)
+            try await click(220, content.bounds.height - 34)
+            guard case .settings(true) = model.screen else { fatalError("Tour must return to Development settings") }
+            print("PASS  Native setup tour Continue, Back and Done controls")
             try await click(22, 23)
             guard case .development = model.screen else { print("FAIL  Return from settings"); exit(1) }
             print("PASS  Settings uses an explicit update action and returns to Development")

@@ -59,7 +59,7 @@ The totals include protected files. Some locations appear in both tabs. Use **De
 
 1. [Download AgentSweep](https://github.com/tillstriegel/agentsweep/releases/latest/download/AgentSweep-macOS.zip) for **Apple silicon running macOS 14 or later**.
 2. Unzip the download, move `AgentSweep.app` to Applications and open it.
-3. Click the broom in the menu bar. The first agent scan starts automatically.
+3. Follow the short setup tour, or skip it to start your first scan. No Accessibility or Full Disk Access is needed. Click the broom in the menu bar to reopen the panel.
 
 The Mac download is signed with Till Striegel’s Developer ID and notarized by Apple. The [release notes](https://github.com/tillstriegel/agentsweep/releases/latest) explain how to check the ZIP’s SHA-256 checksum. You can also [build the app yourself](#build-from-source).
 

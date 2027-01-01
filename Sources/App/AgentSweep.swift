@@ -56,8 +56,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         updateStatus()
         popover.behavior = .transient
         popover.delegate = self
-        if model.inventory == nil { model.refresh() }
-        model.development.scanIfDue(minutes: model.intervalMinutes)
+        model.startAtLaunch()
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.model.scanIfDue() }
         }

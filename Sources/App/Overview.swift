@@ -72,6 +72,9 @@ struct Overview: View {
                 if inventory.agents.isEmpty {
                     if case .scanning(let progress) = model.scan {
                         Placeholder(symbol: "magnifyingglass", title: "Checking storage", message: progress)
+                    } else if !inventory.incomplete.isEmpty {
+                        Placeholder(symbol: "folder.badge.questionmark", title: "No files measured",
+                                    message: "Some locations could not be checked. Open Partial scan to see which ones.")
                     } else {
                         Placeholder(symbol: "tray", title: "No files found",
                                     message: "No files were found in supported folders.")

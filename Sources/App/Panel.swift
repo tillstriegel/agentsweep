@@ -36,6 +36,7 @@ struct Panel: View {
         case .confirmation:
             if let review = model.review { Confirmation(model: model, review: review) }
         case .settings(let fromDevelopment): SettingsView(model: model, fromDevelopment: fromDevelopment)
+        case .onboarding: OnboardingView(model: model)
         case .limits: LimitsView(model: model)
         case .moving: MovingView(model: model)
         case .done(let outcome): Receipt(model: model, outcome: outcome)

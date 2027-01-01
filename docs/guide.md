@@ -2,13 +2,13 @@
 
 [Download for Apple silicon](https://github.com/tillstriegel/agentsweep/releases/latest/download/AgentSweep-macOS.zip) · [Build from source](../README.md#build-from-source) · [Development checks](#what-qualifies)
 
-Open AgentSweep on macOS 14 or later. It checks known agent folders at launch and then every hour by default. Development scans start separately. No scan starts a cleanup.
+Open AgentSweep on macOS 14 or later. On first launch, try the sample tour or skip it to start your first scan. AgentSweep checks known agent folders at launch and then every hour by default. Development scans start separately. No scan starts a cleanup. AgentSweep does not need Accessibility or Full Disk Access.
 
 Click the broom icon to open the panel. If the menu bar has no room for the icon, open the app again in Finder. The panel can also appear in the upper-right corner of the screen.
 
 - **Storage activity** compares the last two complete scans or up to 30 days of daily totals. Select a current source to see which folders use space. When both readings have a breakdown, the changes under **Caches**, **Logs & chats** and **View only** show what grew. Older releases saved only the combined size for each source.
 - **Scan now** (⌘R) refreshes the inventory. You can start reviewing older files while AgentSweep measures larger folders. Use **Stop agent scan** (⌘.) from Agents or Storage activity to keep the previous results. Stopped scans never enter the activity chart.
-- **Settings** lets you change the scan interval, the minimum cache age and the size shown in the menu bar. Check the installed version at the bottom. Choose **Check for Updates…** here or right-click the broom in the menu bar.
+- **Settings** lets you change the scan interval, the minimum cache age and the size shown in the menu bar. Choose **Replay setup tour** under **How cleanup works** or check the installed version at the bottom. Choose **Check for Updates…** here or right-click the broom in the menu bar.
 - Select a source to inspect its folders. The folder buttons reveal items in Finder.
 
 <p align="center">
@@ -99,7 +99,7 @@ The app checks [known locations](../Sources/Core/Catalog.swift) under the curren
 | Logs and chats | Agent logs, Codex rollouts and archives, [Claude Code transcripts](https://code.claude.com/docs/en/claude-directory), [Gemini CLI sessions](https://geminicli.com/docs/cli/session-management/), Pi, Droid and OpenClaw sessions | Locked for each review, with a separate confirmation |
 | View only | Databases and shared history files, worktrees, package stores, installations, backups, generated output, local models, Playwright and unknown files | Inspect the location in Finder or manage it in the source app |
 
-Coverage varies by app version. A folder called `cache` or `tmp` can contain valuable data. Only specific [file formats and paths](../Sources/Core/Rules.swift) qualify. Files on other volumes, symbolic links and offline placeholders are skipped. The scanner counts hard-linked data once and does not offer it for cleanup. A partial scan identifies locations that could not be fully measured.
+Coverage varies by app version. A folder called `cache` or `tmp` can contain valuable data. Only specific [file formats and paths](../Sources/Core/Rules.swift) qualify. Files on other volumes, symbolic links and offline placeholders are skipped. The scanner counts hard-linked data once and does not offer it for cleanup. A partial scan identifies locations that could not be fully measured. If a location was temporarily unavailable, make it available in Finder and select **Scan again**. You can also leave private locations unmeasured.
 
 The displayed sizes use allocated file blocks. Shared APFS blocks can make a sum larger than the space that would be recovered. The app keeps settings and the last complete measurement per day in local preferences. An agent measurement contains the date and byte totals by source, with no file names. Review selections and history consent are never saved. Extra development scan roots are saved as local preferences.
 
