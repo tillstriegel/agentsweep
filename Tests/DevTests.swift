@@ -422,11 +422,16 @@ struct DevTests {
         try f.put("Development/code/__pycache__/demo.cpython-39.opt-1.pyc", "broken")
         try f.put("Development/code/__pycache__/demo.cpython-315.pyc", pyc)
         let modules = FileManager.default.currentDirectoryPath + "/.build/Modules"
-        let moduleName = try FileManager.default.contentsOfDirectory(atPath: modules)
-            .first { $0.hasPrefix("SwiftOnoneSupport-") && $0.hasSuffix(".swiftmodule") }!
+        // SwiftOnoneSupport can be smaller than the minimum accepted module.
+        // Use the full CryptoKit module built for this test and a short copy.
+        guard let moduleName = try FileManager.default.contentsOfDirectory(atPath: modules)
+            .first(where: { $0.hasPrefix("CryptoKit-") && $0.hasSuffix(".swiftmodule") }) else {
+            fatalError("Missing CryptoKit module in the test build cache")
+        }
         let module = try Data(contentsOf: URL(fileURLWithPath: modules + "/" + moduleName))
         for root in ["Library/Developer/Xcode/DerivedData/ModuleCache.noindex", "Development/swift/.build/Modules"] {
-            try f.put(root + "/SwiftOnoneSupport-1111111111.swiftmodule", module)
+            try f.put(root + "/" + moduleName, module)
+            try f.put(root + "/CryptoKit-1111111111.swiftmodule", module.prefix(16_384))
             try f.put(root + "/PrivateThing-1111111111.swiftmodule", module)
             try f.put(root + "/Swift-1111111111.swiftmodule", "not a module")
             try f.put(root + "/Swift-2222222222.swiftmodule", Data([0xe2, 0x9c, 0xa8, 0x0e]) + Data(repeating: 33, count: 8192))
@@ -454,7 +459,9 @@ struct DevTests {
                 continue
             }
             let ref = item.needsCopy ? "Mirrors/" + item.path : nil
-            let plan = try verifier.verify(item, reference: ref)
+            let plan: DevPlan
+            do { plan = try verifier.verify(item, reference: ref) }
+            catch { fatalError("Expected verified \(item.kind) fixture, got \(error)") }
             if item.kind == .playwright {
                 guard case .folder = plan.proof else { fatalError("Expected complete matching browser revision") }
                 check(!plan.irreversible && plan.space.count == 2, "Browser revision only")
@@ -470,6 +477,9 @@ struct DevTests {
                                                 native: { _ in fatalError() })
                 check(paths.count == 1 && paths.first!.hasPrefix(item.path + "/") && result.files.moved == plan.space,
                       "No whole-store cleanup")
+                if item.kind == .xcode || item.kind == .swift {
+                    check(paths[0].hasSuffix("/" + moduleName), "Only the full SDK module can qualify")
+                }
                 let failed = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
                                                 trash: { _ in throw TestError.expected }, native: { _ in fatalError() })
                 check(failed.files.failures == 1 && failed.files.moved.count == 0, "No fallback after failed move")
