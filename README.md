@@ -61,7 +61,7 @@ The totals include protected files. Some locations appear in both tabs. Use **De
 2. Unzip the download, move `AgentSweep.app` to Applications and open it.
 3. Click the broom in the menu bar. The first agent scan starts automatically.
 
-The app is signed locally and has no Apple notarization. macOS may block it on first launch. The [release notes](https://github.com/tillstriegel/agentsweep/releases/latest) explain how to check the ZIP’s SHA-256 checksum. You can also [build the app yourself](#build-from-source).
+The Mac download is signed with Till Striegel’s Developer ID and notarized by Apple. The [release notes](https://github.com/tillstriegel/agentsweep/releases/latest) explain how to check the ZIP’s SHA-256 checksum. You can also [build the app yourself](#build-from-source).
 
 ## Privacy
 
@@ -82,4 +82,4 @@ The build produces `dist/AgentSweep.app` and a ZIP for your Mac’s architecture
 
 ## Updates
 
-After installing the first update-enabled release manually, use **Check for Updates…** in the menu bar icon’s right-click menu. You can opt into automatic checks; installing an update always requires your choice. Update archives and the feed are signed; your app data remains local. See [the maintainer release procedure](docs/updates.md).
+In AgentSweep 1.2.0 or later, right-click the broom in the menu bar and choose **Check for Updates…**. If you have an older version, install the current ZIP once. Automatic checks are optional. You decide when to install an update. AgentSweep verifies signatures on both the update feed and the download. See [the maintainer release procedure](docs/updates.md).

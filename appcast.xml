@@ -8,6 +8,25 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <link>https://github.com/tillstriegel/agentsweep/releases</link>
         <sparkle:bundleIdentifier>local.agentsweep.AgentSweep</sparkle:bundleIdentifier>
         <item>
+            <title>1.4.0</title>
+            <pubDate>Fri, 01 Jan 2027 13:46:24 +0100</pubDate>
+            <sparkle:version>5</sparkle:version>
+            <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<h2>Choose individual development files</h2>
+<p>Open <strong>Development → Review cleanup</strong>. Choose <strong>Select files only</strong> to keep whole folders, then open a row to filter and select files.</p>
+<ul>
+<li>Pause and resume checks without losing your choices.</li>
+<li>Skip private project folders and retry incomplete scans.</li>
+<li>Open <strong>Storage activity</strong> to see what grew for each agent.</li>
+<li>Relock logs and chats while keeping your cache choices.</li>
+</ul>
+<p>Development starts with nothing selected. Logs and chats still need a separate opt-in and approval.</p>
+]]></description>
+            <enclosure url="https://github.com/tillstriegel/agentsweep/releases/download/v1.4.0/AgentSweep-macOS.zip" length="3224472" type="application/octet-stream" sparkle:edSignature="ySxifGQflwg4Kup3VWKIKBM/hNp5XajdQaOOogB3Ecdj8H+zZ1Ctx13jrTt6pq5ZEwWs+ndANHoy7DcxTY9uCg=="/>
+        </item>
+        <item>
             <title>1.3.0</title>
             <pubDate>Sun, 27 Dec 2026 19:42:09 +0100</pubDate>
             <sparkle:version>4</sparkle:version>
@@ -37,6 +56,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: jwGh+paexGbME0wooLAd239QVhZAfX94bS8UOCTV9cA3xuYxQPVZBGK44a+mUzyPcog9l6759Mi6PVC2ETo/DQ==
-length: 2695
+edSignature: 71WDbTl4iCRUi/hB9CIIxfFbNSw5kdX0XaFs7wK9UHmm5tv6SBrEG6JLOsPKJ8ZMv6fG0HVlAvOcdmFcqgqtDQ==
+length: 4042
 -->
