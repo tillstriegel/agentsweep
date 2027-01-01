@@ -11,12 +11,13 @@ struct DevPlan: Equatable, Sendable {
 
     let item: DevArtifact
     let retention: Retention
-    let roots: [String]
+    let roots: DevRoots
     let reference: String?
     let proof: Proof
-    let space: Space
+    private(set) var space: Space
+    private(set) var selectedFiles: Set<String>?
 
-    init(item: DevArtifact, retention: Retention, roots: [String], reference: String?, proof: Proof) {
+    init(item: DevArtifact, retention: Retention, roots: DevRoots, reference: String?, proof: Proof) {
         self.item = item
         self.retention = retention
         self.roots = roots
@@ -27,6 +28,29 @@ struct DevPlan: Equatable, Sendable {
         } else {
             space = item.space
         }
+    }
+
+    // Keep every verified file in the proof, even when only some are selected.
+    // A changed input or a different set of eligible files must invalidate the plan.
+    func selectingFiles(_ paths: Set<String>) -> Self? {
+        guard case .files(let files) = proof, !paths.isEmpty else { return nil }
+        var unmatched = paths
+        var amount = Space()
+        for file in files where paths.contains(file.path) {
+            guard unmatched.remove(file.path) != nil else { return nil }
+            amount.add(file.fingerprint.bytes)
+        }
+        guard unmatched.isEmpty else { return nil }
+        var copy = self
+        copy.selectedFiles = amount.count == files.count ? nil : paths
+        copy.space = amount
+        return copy
+    }
+
+    func matches(_ checked: Self) -> Bool {
+        guard item.id == checked.item.id else { return false }
+        if let selectedFiles { return self == checked.selectingFiles(selectedFiles) }
+        return self == checked
     }
 
     var irreversible: Bool {
@@ -41,7 +65,6 @@ struct DevVerifier {
     let disk: DeveloperDisk
     let retention: Retention
     let now: Date
-    var extraRoots: [String] = []
     var docker: ([String]) throws -> [DockerRecord] = { _ in throw ReviewBlock.unsupported }
     var manager: (DevArtifact, DeveloperDisk) throws -> String = managerPath
     var inactive: (String) throws -> Void = checkIdle
@@ -84,7 +107,7 @@ struct DevVerifier {
     }
 
     func checkFolder(_ item: DevArtifact) throws {
-        guard DevRoots.permitted(item.path, kind: item.kind, extraRoots: extraRoots),
+        guard disk.roots.permitted(item.path, kind: item.kind),
               let info = disk.metadata(item.path), info.st_mode & S_IFMT == S_IFDIR,
               info.st_ino == item.inode, info.st_dev == item.device, !DeveloperDisk.protected(info)
         else { throw ReviewBlock.changed }
@@ -92,6 +115,7 @@ struct DevVerifier {
 
     func verify(_ item: DevArtifact, reference: String? = nil) throws -> DevPlan {
         try Task.checkCancellation()
+        if let reference, disk.roots.skips(reference, includingChildren: true) { throw ReviewBlock.unsafe }
         guard item.blocked == nil else { throw ReviewBlock.notVerified }
         guard item.protection(at: now, retention: retention) == nil else { throw ReviewBlock.recent }
         let proof: DevPlan.Proof
@@ -129,22 +153,29 @@ struct DevVerifier {
                 } else { proof = .folder(copy) }
             }
         }
-        return DevPlan(item: item, retention: retention, roots: extraRoots, reference: reference, proof: proof)
+        return DevPlan(item: item, retention: retention, roots: disk.roots, reference: reference, proof: proof)
     }
 
-    static func peers(for item: DevArtifact, in candidates: [DevArtifact]) -> [DevArtifact] {
-        let archive = item.fileReview && item.needsCopy
+    static func peers(for item: DevArtifact, in candidates: [DevArtifact],
+                      allowing: (DevArtifact) -> Bool = { _ in true }) -> [DevArtifact] {
         let name = (item.path as NSString).lastPathComponent
-        return candidates.filter { candidate in
-            guard candidate.kind == item.kind, candidate.path != item.path, candidate.inode != item.inode else { return false }
-            if archive { return true }
-            return candidate.space.count == item.space.count &&
-                (item.kind.isManagerStore || (candidate.path as NSString).lastPathComponent == name)
+        var matches: [DevArtifact] = []
+        for candidate in candidates {
+            guard candidate.kind == item.kind, candidate.path != item.path, candidate.inode != item.inode else { continue }
+            if !item.comparesArchives {
+                guard candidate.space.count == item.space.count,
+                      item.kind.isManagerStore || (candidate.path as NSString).lastPathComponent == name else { continue }
+            }
+            guard allowing(candidate) else { continue }
+            matches.append(candidate)
+            if matches.count == 12 { break }
         }
+        return matches
     }
 
     // Prefer local regeneration. A separate build is a fallback for whole folders.
-    func findMatch(_ item: DevArtifact, in candidates: [DevArtifact]) throws -> DevPlan {
+    func findMatch(_ item: DevArtifact, in candidates: [DevArtifact],
+                   allowing: (DevArtifact) -> Bool = { _ in true }) throws -> DevPlan {
         var failure = ReviewBlock.notVerified
         if !item.needsCopy {
             do { return try verify(item) }
@@ -153,15 +184,14 @@ struct DevVerifier {
                 failure = reason
             }
         }
-        let archive = item.fileReview && item.needsCopy
-        if !archive && !retention.permits(.cache, modified: item.latest, at: now) { throw ReviewBlock.recent }
-        let peers = Self.peers(for: item, in: candidates)
+        if !item.comparesArchives && !retention.permits(.cache, modified: item.latest, at: now) { throw ReviewBlock.recent }
+        let peers = Self.peers(for: item, in: candidates, allowing: allowing)
         // A missing recipe will fail for every peer. Test it once before comparing
         // virtual environments, including ones that only contained newer bytecode.
         if !peers.isEmpty && item.kind == .environment {
             _ = try BuildInputs.read(for: .environment, parent: (item.path as NSString).deletingLastPathComponent, disk: disk)
         }
-        for other in peers.prefix(12) {
+        for other in peers {
             do { return try verify(item, reference: other.path) }
             catch let reason as ReviewBlock {
                 if [.recent, .tracked, .inUse, .changed, .unsupported].contains(reason) { throw reason }
@@ -173,8 +203,7 @@ struct DevVerifier {
 }
 
 struct DevOutcome: Sendable {
-    var moved = Space()
-    var errors = 0
+    var files = Outcome()
     var block: ReviewBlock?
     var toolFinished = false
     var toolUnconfirmed = false
@@ -190,7 +219,7 @@ enum DevCleanup {
             return execute(plans[0], acknowledged: acknowledged, verifier: verifier,
                            trash: trash, native: native, progress: progress)
         }
-        guard acknowledged, DevBatchReview.canConfirm(plans, retention: verifier.retention, roots: verifier.extraRoots)
+        guard acknowledged, DevBatchReview.canConfirm(plans, retention: verifier.retention, roots: verifier.disk.roots)
         else { return DevOutcome(block: .notVerified) }
         var result = DevOutcome()
         var remaining = plans[...]
@@ -201,23 +230,30 @@ enum DevCleanup {
                 let checked = verifier.review(chunk.map(\.item), in: []).plans
                 for entry in chunk {
                     if Task.isCancelled { result.block = .cancelled; break }
-                    guard checked.contains(entry), case .files(let files) = entry.proof else {
-                        result.errors += entry.space.count
+                    guard checked.contains(where: entry.matches), case .files(let files) = entry.proof else {
+                        result.files.changed += entry.space.count
                         continue
                     }
-                    moveFiles(files, on: verifier.disk, trash: trash, progress: progress, into: &result)
+                    moveFiles(files, selected: entry.selectedFiles, on: verifier.disk,
+                              trash: trash, progress: progress, into: &result)
                 }
                 remaining = remaining.dropFirst(chunk.count)
             } else {
-                let offset = result.moved.count + result.errors
+                let offset = result.files.processed
                 let partial = execute(first, acknowledged: acknowledged, verifier: verifier,
                                       trash: trash, native: native) { progress(offset + $0) }
-                result.moved = result.moved + partial.moved
+                result.files.moved = result.files.moved + partial.files.moved
+                result.files.failures += partial.files.failures
+                result.files.changed += partial.files.changed
                 if partial.block == .cancelled { result.block = .cancelled; break }
-                result.errors += partial.block == nil ? partial.errors : first.space.count
+                if partial.block != nil { result.files.changed += first.space.count }
                 remaining = remaining.dropFirst()
             }
-            progress(result.moved.count + result.errors)
+            progress(result.files.processed)
+        }
+        if result.block == .cancelled {
+            let total = plans.reduce(0) { $0 + $1.space.count }
+            result.files.stopped = total - result.files.processed
         }
         return result
     }
@@ -229,10 +265,10 @@ enum DevCleanup {
                         progress: (Int) -> Void = { _ in }) -> DevOutcome {
         var result = DevOutcome()
         do {
-            guard acknowledged, plan.retention == verifier.retention, plan.roots == verifier.extraRoots
+            guard acknowledged, plan.retention == verifier.retention, plan.roots == verifier.disk.roots
             else { throw ReviewBlock.notVerified }
             let checked = try verifier.verify(plan.item, reference: plan.reference)
-            guard checked == plan else { throw ReviewBlock.changed }
+            guard plan.matches(checked) else { throw ReviewBlock.changed }
             try Task.checkCancellation()
             let disk = verifier.disk
             switch checked.proof {
@@ -250,33 +286,39 @@ enum DevCleanup {
                       info.st_mode & S_IFMT == S_IFDIR else { throw ReviewBlock.changed }
                 do {
                     try trash(checked.item.path)
-                    result.moved = checked.space
-                } catch { result.errors = 1 }
+                    result.files.moved = checked.space
+                } catch { result.files.failures = checked.space.count }
             case .files(let files):
-                moveFiles(files, on: disk, trash: trash, progress: progress, into: &result)
+                moveFiles(files, selected: plan.selectedFiles, on: disk,
+                          trash: trash, progress: progress, into: &result)
             }
         } catch is CancellationError { result.block = .cancelled }
         catch let reason as ReviewBlock { result.block = reason }
         catch { result.block = .unavailable }
+        if result.block == .cancelled {
+            result.files.stopped = plan.space.count - result.files.processed
+        }
         return result
     }
 
-    private static func moveFiles(_ files: [VerifiedFile], on disk: DeveloperDisk, trash: (String) throws -> Void,
+    private static func moveFiles(_ files: [VerifiedFile], selected: Set<String>?, on disk: DeveloperDisk,
+                                  trash: (String) throws -> Void,
                                   progress: (Int) -> Void, into result: inout DevOutcome) {
-        for file in files {
+        for file in files where selected?.contains(file.path) ?? true {
             if Task.isCancelled { result.block = .cancelled; return }
+            defer {
+                if result.files.processed % 20 == 1 { progress(result.files.processed) }
+            }
             guard file.inputUnchanged(on: disk),
                   let info = disk.metadata(file.path), Fingerprint.eligible(info) == file.fingerprint,
                   !DeveloperDisk.protected(info) else {
-                result.errors += 1
+                result.files.changed += 1
                 continue
             }
             do {
                 try trash(file.path)
-                result.moved.add(file.fingerprint.bytes)
-            } catch { result.errors += 1 }
-            let processed = result.moved.count + result.errors
-            if processed % 20 == 1 { progress(processed) }
+                result.files.moved.add(file.fingerprint.bytes)
+            } catch { result.files.failures += 1 }
         }
     }
 }

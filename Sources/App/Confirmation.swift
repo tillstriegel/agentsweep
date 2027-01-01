@@ -5,8 +5,9 @@ struct Confirmation: View {
     let review: Review
 
     var body: some View {
-        let chosen = review.selected
-        let sensitive = chosen.filter { $0.kind.needsOptIn }
+        let summary = review.summary
+        let total = summary.total
+        let sensitive = summary.history
         VStack(spacing: 0) {
             PageHeader("Confirm cleanup", back: {
                 model.historyAcknowledged = false
@@ -14,12 +15,12 @@ struct Confirmation: View {
             })
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
-                    Text("Move \(fileCount(chosen.count)) to Trash?")
+                    Text("Move \(fileCount(total.count)) to Trash?")
                         .font(.system(size: 21, weight: .semibold))
                     Text("Close the affected agents first. Files that changed after the scan will be skipped.").hint()
                     VStack(spacing: 0) {
                         ForEach(review.groups) { group in
-                            let amount = group.items.filter { review.selection.contains($0.id) }.space
+                            let amount = summary[group]
                             if amount.count > 0 {
                                 HStack(spacing: 7) {
                                     AgentIcon(agent: group.id.agent, size: 22)
@@ -35,33 +36,35 @@ struct Confirmation: View {
                         HStack {
                             Text("Total")
                             Spacer()
-                            Text(sizeText(chosen.space.bytes))
+                            Text(sizeText(total.bytes))
                         }
                         .fontWeight(.semibold).padding(12)
                     }
                     .card()
-                    if !sensitive.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Includes \(fileCount(sensitive.count)) from logs or chats", systemImage: "exclamationmark.triangle")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("You may lose access to past conversations. Copies in databases or synced accounts can remain.")
-                                .hint()
-                            Toggle("I want to move these logs or chats to Trash.", isOn: $model.historyAcknowledged)
-                                .toggleStyle(.checkbox).font(.system(size: 12, weight: .medium))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12).background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
-                    }
                     Text("Files in Trash still use disk space. AgentSweep never empties Trash.").hint()
                 }
                 .padding(18)
             }
             Hairline()
+            if sensitive.count > 0 {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("\(fileCount(sensitive.count)) from logs or chats · \(sizeText(sensitive.bytes))",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("You may lose access to past conversations. Copies in databases or synced accounts can remain.").hint()
+                    Toggle("I want to move these logs or chats to Trash.", isOn: $model.historyAcknowledged)
+                        .toggleStyle(.checkbox).font(.system(size: 12, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12).background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 16).padding(.top, 12)
+            }
             HStack(spacing: 12) {
                 Button("Cancel") { model.leaveReview() }.controlSize(.large).keyboardShortcut(.cancelAction)
-                PrimaryAction(title: "Move to Trash", destructive: true, symbol: "trash", action: model.confirmMove)
-                    .disabled(!sensitive.isEmpty && !model.historyAcknowledged)
+                PrimaryAction(title: "Move to Trash", detail: sizeText(total.bytes), destructive: true,
+                              symbol: "trash", action: model.confirmMove)
+                    .disabled(total.count == 0 || (sensitive.count > 0 && !model.historyAcknowledged))
             }
             .padding(16)
         }
@@ -90,25 +93,49 @@ struct Receipt: View {
     let outcome: Outcome
 
     var body: some View {
-        VStack(spacing: 13) {
-            Spacer()
+        VStack(spacing: 0) {
+            TrashReport(outcome: outcome)
+            PrimaryAction(title: "Done") { model.screen = .overview }.padding(17)
+        }
+    }
+}
+
+struct TrashReport: View {
+    let outcome: Outcome
+
+    var body: some View {
+        GeometryReader { frame in
+            ScrollView {
+                let compact = frame.size.height < 340
+                summary(compact: compact)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, compact ? 9 : 18)
+                    .frame(maxWidth: .infinity, minHeight: frame.size.height)
+            }
+        }
+    }
+
+    private func summary(compact: Bool) -> some View {
+        VStack(spacing: compact ? 8 : 13) {
             let issues = outcome.changed + outcome.failures + outcome.stopped
             Image(systemName: issues > 0 ? "exclamationmark.circle" : "checkmark.circle")
                 .foregroundStyle(issues > 0 ? Color.orange : Theme.teal)
-                .font(.system(size: 43, weight: .light))
+                .font(.system(size: compact ? 30 : 43, weight: .light))
             Text(outcome.moved.count == 0 ? "No files moved" : "\(sizeText(outcome.moved.bytes)) moved to Trash")
                 .font(.system(size: 21, weight: .semibold))
-            Text("\(fileCount(outcome.moved.count)) moved").foregroundStyle(.secondary)
+            if outcome.moved.count > 0 {
+                Text("\(fileCount(outcome.moved.count)) moved").foregroundStyle(.secondary)
+            }
             if issues > 0 {
                 VStack(alignment: .leading, spacing: 7) {
-                    if outcome.changed > 0 { Text("\(outcome.changed.formatted()) changed or unavailable") }
-                    if outcome.failures > 0 { Text("\(outcome.failures.formatted()) could not be moved to Trash") }
-                    if outcome.stopped > 0 { Text("\(outcome.stopped.formatted()) left unchecked when stopped") }
+                    if outcome.changed > 0 { Text("\(fileCount(outcome.changed)) changed or unavailable") }
+                    if outcome.failures > 0 { Text("\(fileCount(outcome.failures)) could not be moved to Trash") }
+                    if outcome.stopped > 0 { Text("\(fileCount(outcome.stopped)) left unchecked when stopped") }
                 }
                 .font(.system(size: 12)).padding(12).card()
             }
             if outcome.moved.count > 0 {
-                Text("Check Trash in Finder before emptying it. Files still take up space while they are there.")
+                Text("To restore files, move them back from Trash in Finder. They still use disk space until you empty Trash.")
                     .hint().multilineTextAlignment(.center)
                 Button("Show Trash") {
                     if let trash = try? FileManager.default.url(for: .trashDirectory, in: .userDomainMask,
@@ -117,9 +144,6 @@ struct Receipt: View {
                     }
                 }
             }
-            Spacer()
-            PrimaryAction(title: "Done") { model.screen = .overview }
         }
-        .padding(20)
     }
 }

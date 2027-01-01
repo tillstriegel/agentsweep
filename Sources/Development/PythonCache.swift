@@ -9,6 +9,7 @@ struct PythonCache {
         let text: String
         let optimization: Int
         let expected: String
+        let sourceHash: Data?
     }
 
     private struct Module {
@@ -17,6 +18,7 @@ struct PythonCache {
         let path: String
         let stamp: Fingerprint
         let optimization: Int
+        let sourceHash: Data?
     }
 
     private var byInterpreter: [String: [Module]] = [:]
@@ -35,13 +37,21 @@ struct PythonCache {
         let header = try disk.read(path, maxBytes: 64, prefixOnly: true)
         guard header.count == 64, header[2] == 13, header[3] == 10, header[16] & 0x7f == 0x63,
               header.withUnsafeBytes({ $0.loadUnaligned(as: UInt16.self) }) == magic[minor],
-              header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }) == 0,
-              header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) }) == UInt32(truncatingIfNeeded: input.modifiedSeconds),
-              header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self) }) == input.size,
               !disk.hasResourceFork(path) else { return }
+        let sourceHash: Data?
+        switch header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }) {
+        case 0:
+            guard header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) }) == UInt32(truncatingIfNeeded: input.modifiedSeconds),
+                  header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self) }) == input.size else { return }
+            sourceHash = nil
+        case 1, 3:
+            // PEP 552. Check the source even if the Python loader would trust the cache.
+            sourceHash = header.subdata(in: 8..<16)
+        default: return
+        }
         let level = match.3.flatMap { Int($0) } ?? 0
         byInterpreter[interpreter, default: []].append(Module(source: source, input: input, path: path,
-                                                              stamp: stamp, optimization: level))
+                                                              stamp: stamp, optimization: level, sourceHash: sourceHash))
     }
 
     func verified(on disk: DeveloperDisk) throws -> [VerifiedFile] {
@@ -64,9 +74,11 @@ struct PythonCache {
                 guard let info = disk.metadata(module.source), Fingerprint.eligible(info) == module.input,
                       let text = String(data: source, encoding: .utf8), !text.contains("\0") else { continue }
                 let cache = try disk.read(module.path, maxBytes: 16_777_216)
+                guard let current = disk.metadata(module.path), Fingerprint.eligible(current) == module.stamp,
+                      !DeveloperDisk.protected(current) else { continue }
                 let digest = Data(SHA256.hash(data: cache.dropFirst(16))).base64EncodedString()
                 batch.append(Input(path: disk.home + "/" + module.source, text: text,
-                                   optimization: module.optimization, expected: digest))
+                                   optimization: module.optimization, expected: digest, sourceHash: module.sourceHash))
                 files.append(VerifiedFile(path: module.path, fingerprint: module.stamp,
                                           evidence: Data(SHA256.hash(data: source)), input: module.source))
                 bytes += module.input.size
@@ -79,10 +91,14 @@ struct PythonCache {
 
     static func compare(_ inputs: [Input], interpreter: String) throws -> [Int] {
         let script = """
-        import base64, hashlib, json, marshal, sys
+        import base64, hashlib, importlib.util, json, marshal, sys
         matches = []
         for index, item in enumerate(json.load(sys.stdin)):
             try:
+                if "sourceHash" in item:
+                    actual = importlib.util.source_hash(item["text"].encode("utf-8"))
+                    if actual != base64.b64decode(item["sourceHash"]):
+                        continue
                 code = compile(item["text"], item["path"], "exec", dont_inherit=True, optimize=item["optimization"])
                 digest = hashlib.sha256(marshal.dumps(code)).digest()
                 if digest == base64.b64decode(item["expected"]):

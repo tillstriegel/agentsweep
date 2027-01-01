@@ -1,34 +1,19 @@
 import SwiftUI
 
 struct ActivityView: View {
-    let model: SweepModel
-    @State private var byDay: Bool
-
-    init(model: SweepModel) {
-        self.model = model
-        _byDay = State(initialValue: model.history.days.count >= 3)
-    }
-
-    private var baseline: Measurement? {
-        if byDay { return model.history.days.count > 1 ? model.history.days.first : nil }
-        return model.history.previous
-    }
+    @Bindable var model: SweepModel
 
     var body: some View {
         VStack(spacing: 0) {
             PageHeader("Storage activity", back: { model.screen = .overview }) {
-                if model.scanning != nil {
-                    ProgressView().controlSize(.small)
-                } else {
-                    IconButton(symbol: "arrow.clockwise", label: "Scan now") { model.refresh() }
-                }
+                AgentScanButton(model: model)
             }
-            Picker("Compare scans", selection: $byDay) {
+            Picker("Compare scans", selection: $model.compareDays) {
                 Text("Since last scan").tag(false)
                 Text("Past 30 days").tag(true)
             }
             .labelsHidden().pickerStyle(.segmented).padding(16)
-            if let before = baseline, let current = model.history.days.last {
+            if let before = model.activityBaseline, let current = model.history.days.last {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 13) {
                         let difference = current.total - before.total
@@ -36,32 +21,24 @@ struct ActivityView: View {
                             Text(difference == 0 ? "No change" : signedSize(difference))
                                 .font(.system(size: 28, weight: .semibold, design: .rounded))
                             Text("\(stamp(before.date)) to \(stamp(current.date))").hint()
-                            if byDay && model.history.days.count >= 3 {
+                            if model.compareDays && model.history.days.count >= 3 {
                                 TrendLine(days: model.history.days).frame(height: 62).padding(.top, 8)
                             }
                             HStack {
-                                Text("\(sizeText(before.total)) before")
+                                Text("Before \(sizeText(before.total))")
                                 Spacer()
-                                Text("\(sizeText(current.total)) now")
+                                Text("Latest \(sizeText(current.total))")
                             }
                             .font(.system(size: 12, weight: .medium)).monospacedDigit()
                         }
                         .padding(14).card()
                         SectionLabel("Change by source")
-                        let agents = Agent.allCases.filter { before.bytes(for: $0) + current.bytes(for: $0) > 0 }
+                        let agents = Agent.allCases.filter { before.bytes(for: $0) > 0 || current.bytes(for: $0) > 0 }
                             .sorted { abs(current.bytes(for: $0) - before.bytes(for: $0))
                                       > abs(current.bytes(for: $1) - before.bytes(for: $1)) }
                         VStack(spacing: 0) {
                             ForEach(agents) { agent in
-                                let delta = current.bytes(for: agent) - before.bytes(for: agent)
-                                HStack(spacing: 9) {
-                                    AgentIcon(agent: agent, size: 23)
-                                    Text(agent.rawValue).lineLimit(1)
-                                    Spacer()
-                                    Text(delta == 0 ? "—" : signedSize(delta))
-                                        .monospacedDigit().foregroundStyle(delta < 0 ? Theme.teal : .primary)
-                                }
-                                .padding(.horizontal, 12).frame(height: 39)
+                                sourceRow(agent, before: before, current: current)
                                 if agent != agents.last { Hairline().padding(.leading, 44) }
                             }
                         }.card()
@@ -70,20 +47,51 @@ struct ActivityView: View {
                 }
             } else {
                 Placeholder(symbol: "chart.xyaxis.line",
-                            title: byDay ? "Daily totals will appear here" : "Waiting for a second scan",
-                            message: byDay
+                            title: model.compareDays ? "Daily totals will appear here" : "Waiting for a second scan",
+                            message: model.compareDays
                             ? "Compare the latest complete scan on each day. Check back after another day of scans."
                             : "Complete two scans to see which sources grew. You can scan again with the refresh button.")
             }
             Hairline()
-            Text(model.historySaveFailed ? "Could not save this measurement on this Mac." :
-                    "Only complete scans count. Daily totals stay on this Mac for up to 30 days.")
-                .hint().padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            Text(status).hint().padding(16).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private func signedSize(_ value: Int64) -> String {
-        (value < 0 ? "−" : "+") + sizeText(abs(value))
+    private var status: String {
+        switch model.scan {
+        case .scanning(let progress): return progress
+        case .stopped: return "Scan stopped. Activity only includes complete scans."
+        case .failed: return "Scan failed. Scan again to update your activity."
+        case .idle: break
+        }
+        if model.historySaveFailed { return "Could not save this measurement on this Mac." }
+        if model.inventory?.incomplete.isEmpty == false {
+            return "The latest scan was incomplete. Open Partial scan on the Agents tab to see which folders were skipped."
+        }
+        return "Only complete scans count. Daily totals stay on this Mac for up to 30 days."
+    }
+
+    @ViewBuilder private func sourceRow(_ agent: Agent, before: Measurement, current: Measurement) -> some View {
+        let delta = current.bytes(for: agent) - before.bytes(for: agent)
+        let available = model.activityMatchesScan && current.bytes(for: agent) > 0
+        let row = HStack(spacing: 9) {
+            AgentIcon(agent: agent, size: 23)
+            Text(agent.rawValue).lineLimit(1)
+            Spacer()
+            Text(delta == 0 ? "—" : signedSize(delta))
+                .monospacedDigit().foregroundStyle(delta < 0 ? Theme.teal : .primary)
+            if available {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12).frame(height: 42).contentShape(Rectangle())
+        if available {
+            Button { model.screen = .details(agent, fromActivity: true) } label: { row }
+                .buttonStyle(.plain)
+                .help("Inspect changes and current folders")
+        } else {
+            row
+        }
     }
 
     private func stamp(_ date: Date) -> String {

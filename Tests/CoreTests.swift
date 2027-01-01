@@ -42,9 +42,40 @@ struct CoreTests {
         check(history.days.last?.bytes(for: .codex) == 42, "Do not report partial scans as reductions")
         let saved = try history.encoded()
         check(saved.range(of: Data(source.root.utf8)) == nil, "Do not save file paths in usage data")
-        var restored = UsageHistory(saved: saved)
-        restored.record(snapshot(day: 37, bytes: 51), calendar: calendar)
+        let next = snapshot(day: 37, bytes: 51)
+        var restored = UsageHistory(saved: saved, now: next.date, calendar: calendar)
+        restored.record(next, calendar: calendar)
         check(restored.previous?.total == 42 && restored.days.count == 29, "Compare after restart and skip missing days")
+        let delta = restored.days.last!.changes(for: .codex, since: restored.previous!)
+        check(delta == [0, 9, 0], "Distinguish history growth from caches and view-only files")
+        let empty = Measurement(Inventory(date: next.date, freeBytes: nil, locations: []))
+        check(empty.changes(for: .codex, since: restored.days.last!) == [0, -51, 0], "Disappearing source")
+        check(restored.days.last!.changes(for: .codex, since: empty) == [0, 51, 0], "New source")
+
+        let legacy = try PropertyListSerialization.data(fromPropertyList: [
+            ["date": next.date, "bytesBySource": ["Codex": 50]]
+        ], format: .binary, options: 0)
+        var upgraded = UsageHistory(saved: legacy, now: next.date, calendar: calendar)
+        upgraded.record(next, calendar: calendar)
+        check(upgraded.previous?.total == 50, "Preserve totals from earlier releases")
+        check(upgraded.days.last!.changes(for: .codex, since: upgraded.previous!) == nil,
+              "Do not invent category changes for older versions")
+        let muchLater = snapshot(day: 70, bytes: 100)
+        let expired = UsageHistory(saved: saved, now: muchLater.date, calendar: calendar)
+        check(expired.days.isEmpty, "Do not show expired readings while a new scan is pending")
+        restored.record(muchLater, calendar: calendar)
+        check(restored.previous == nil && restored.days.count == 1, "Do not compare with expired readings")
+        calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        for month in [3, 10, 12] {
+            let first = calendar.date(from: DateComponents(year: 2026, month: month, day: 15, hour: 23, minute: 45))!
+            var rolling = UsageHistory()
+            for offset in 0...33 {
+                let date = calendar.date(byAdding: .day, value: offset, to: first)!
+                rolling.record(Inventory(date: date, freeBytes: nil, locations: []), calendar: calendar)
+            }
+            check(rolling.days.count == 30 && rolling.days.first?.date == calendar.date(byAdding: .day, value: 4, to: first),
+                  "Keep calendar days across clock changes and the new year")
+        }
         print("PASS  Source totals, rolling window, partial scans and restart")
     }
 
@@ -184,6 +215,25 @@ struct CoreTests {
         review.select(candidates, false)
         check(review.confirm(historyAcknowledged: true) == nil, "Forbid empty plans")
         print("PASS  History gate, acknowledgement, default selection and relocking")
+
+        let eligible = approved.items
+        for mask in 0..<(1 << eligible.count) {
+            var sample = review
+            sample.setHistoryEnabled(true)
+            let subset = eligible.indices.filter { mask & (1 << $0) != 0 }.map { eligible[$0] }
+            sample.select(subset, true)
+            for enabled in [true, false] {
+                sample.setHistoryEnabled(enabled)
+                let summary = sample.summary
+                let actual = sample.confirm(historyAcknowledged: true)?.items ?? []
+                check(summary.total == actual.space, "Selected size must match confirmation")
+                check(summary.history == actual.filter { $0.kind.needsOptIn }.space, "History size must match consent")
+                for group in sample.groups {
+                    check(summary[group] == actual.filter { ItemGroup.ID($0) == group.id }.space, "Group size must match selection")
+                }
+            }
+        }
+        print("PASS  Review totals match every subset of caches, logs and chats before and after relocking")
 
         var attempts: [String] = []
         let successful = Cleanup.run(cachePlan, now: scanDate, inspect: { Fingerprint.read(home + "/" + $0) },

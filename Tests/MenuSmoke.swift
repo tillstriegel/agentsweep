@@ -7,6 +7,8 @@ struct MenuSmoke {
     static func main() {
         let app = NSApplication.shared
         let model = SweepModel(defaults: nil)
+        var updateChecks = 0
+        model.checkForUpdates = { updateChecks += 1 }
         model.display(Preview.example(), finished: true)
         let controller = StatusController(model: model)
         app.delegate = controller
@@ -41,12 +43,109 @@ struct MenuSmoke {
                 }
                 try await Task.sleep(for: .milliseconds(260))
             }
+            let latest = model.inventory!
+            let previousSize = model.cacheTotal
+            try await click(341, 24)
+            guard case .scanning = model.scan, let delayed = model.finishSampleScan else {
+                print("FAIL  Start agent scan"); exit(1)
+            }
+            try await click(341, 24)
+            precondition(model.scan == .stopped && model.cacheTotal == previousSize)
+            model.scanIfDue()
+            precondition(model.scan == .stopped)
+            model.refresh()
+            delayed(nil)
+            guard case .scanning = model.scan else { print("FAIL  Stale scan changed a new scan"); exit(1) }
+            model.finishSampleScan?(latest)
+            precondition(model.scan == .idle && model.inventory?.date == latest.date)
+            let firstScan = SweepModel(defaults: nil)
+            firstScan.refresh()
+            firstScan.display(latest, finished: false)
+            firstScan.stopScan()
+            firstScan.finishSampleScan?(latest)
+            precondition(firstScan.inventory == nil && firstScan.history.days.isEmpty)
+            firstScan.refresh()
+            firstScan.display(latest, finished: false)
+            firstScan.beginReview()
+            firstScan.setHistory(true)
+            firstScan.finishSampleScan?(nil)
+            precondition(firstScan.scan == .failed && firstScan.review == nil && firstScan.cacheTotal == Space())
+            print("PASS  Cancel, restart and ignore late scans without storing incomplete data")
+            var previous = latest.agents.flatMap(\.locations)
+            let worktrees = previous.firstIndex { $0.source.root == ".codex/worktrees" }!
+            previous[worktrees].usage.other.bytes -= 700_000_000
+            let before = Inventory(date: latest.date.addingTimeInterval(-3600), freeBytes: nil, locations: previous)
+            model.display(before, finished: true)
+            model.display(latest, finished: true)
+            try await click(310, 24)
+            guard case .activity = model.screen, model.activityMatchesScan, !model.compareDays else {
+                print("FAIL  Open current activity"); exit(1)
+            }
+            try await click(120, 270)
+            guard case .details(.codex, true) = model.screen,
+                  model.history.days.last?.changes(for: .codex, since: model.activityBaseline!) == [0, 0, 700_000_000]
+            else { print("FAIL  Inspect the source of growth"); exit(1) }
+            try await click(193, content.bounds.height - 34)
+            guard case .review = model.screen, model.review?.agent == .codex, model.review?.historyEnabled == false
+            else { print("FAIL  Activity opened a different review"); exit(1) }
+            try await click(22, 23)
+            try await click(22, 23)
+            guard case .activity = model.screen, !model.compareDays else { print("FAIL  Return to activity"); exit(1) }
+            try await click(22, 23)
+            print("PASS  Trace growth to categories and review only the chosen source")
             try await click(256, 61)
             guard case .development = model.screen else { print("FAIL  Development tab"); exit(1) }
+            try await click(375, 24)
+            guard case .settings(true) = model.screen else { print("FAIL  Development settings"); exit(1) }
+            precondition(updateChecks == 0)
+            try await click(164, content.bounds.height - 27)
+            precondition(updateChecks == 1)
+            try await click(22, 23)
+            guard case .development = model.screen else { print("FAIL  Return from settings"); exit(1) }
+            print("PASS  Settings uses an explicit update action and returns to Development")
+            dev.scan()
+            dev.toggleQueuedReview(retention: model.retention)
+            dev.previewFailure()
+            guard dev.inventory == nil, dev.groups.isEmpty, dev.queuedReview == nil, dev.message != nil else {
+                print("FAIL  Failed scan left a stale review available"); exit(1)
+            }
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(189, content.bounds.height - 34)
+            precondition(dev.scanStatus != nil)
+            var partial = DevInventory(date: Date())
+            partial.recordIssue("Freelance/Beacon", .addedFolder)
+            dev.toggleQueuedReview(retention: model.retention)
+            dev.previewScan(partial)
+            precondition(dev.queuedReview == nil && dev.selected.isEmpty)
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(189, content.bounds.height - 34)
+            guard case .partial = dev.page else { print("FAIL  Review partial scan"); exit(1) }
+            try await click(205, content.bounds.height - 34)
+            guard case .overview = dev.page, dev.scanStatus != nil else { print("FAIL  Retry partial scan"); exit(1) }
+            dev.previewScan(sample)
+            try await Task.sleep(for: .milliseconds(260))
+            print("PASS  Replace stale results, explain missing folders and retry a partial scan")
+            try await click(66, content.bounds.height - 69)
+            guard case .folders = dev.page else { print("FAIL  Missing scan folders"); exit(1) }
+            dev.chooseFolder = { _ in "Development/client-work" }
+            try await click(54, content.bounds.height - 34)
+            guard dev.roots.skipped == ["Development/client-work"], dev.inventory == nil,
+                  dev.groups.isEmpty, dev.selected.isEmpty, dev.scanStatus == nil else {
+                print("FAIL  Skip invalidates old results before a new scan"); exit(1)
+            }
+            dev.chooseFolder = { _ in "Development/Client-Work/child" }
+            dev.updateRoots()
+            precondition(dev.roots.added.isEmpty && dev.message != nil)
+            try await click(372, 191)
+            precondition(dev.roots.skipped.isEmpty && dev.message == nil)
+            dev.chooseFolder = { _ in nil }
+            try await click(22, 23)
+            guard case .overview = dev.page, dev.scanStatus != nil, dev.queuedReview == nil else {
+                print("FAIL  Return from folder changes must start a scan without cleanup"); exit(1)
+            }
+            print("PASS  Skip a folder, reject nested changes, undo the skip and request one new scan")
             let mixed = Preview.mixedReview(sample)
             dev.sampleReview = mixed
-            dev.previewScan()
-            try await Task.sleep(for: .milliseconds(260))
             try await click(189, content.bounds.height - 34)
             precondition(dev.queuedReview == model.retention && dev.selected.isEmpty)
             try await click(189, content.bounds.height - 34)
@@ -76,10 +175,33 @@ struct MenuSmoke {
             }
             try await click(145, 301)
             guard case .contents = dev.page else { print("FAIL  Inspect verified files"); exit(1) }
-            try await click(189, content.bounds.height - 34)
-            guard case .batch(nil) = dev.page, dev.selected.count == 2 else {
-                print("FAIL  Add verified files and keep the existing selection"); exit(1)
+            let modules = dev.plan!
+            precondition(modules.item.kind == .swift)
+            try await click(24, 219)
+            try await click(82, 77)
+            guard let filter = window.firstResponder as? NSTextView else {
+                print("FAIL  Focus verified file filter"); exit(1)
             }
+            filter.insertText("Swift-2.", replacementRange: filter.selectedRange())
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(54, 110)
+            try await click(189, content.bounds.height - 34)
+            guard case .batch(nil) = dev.page, dev.selected.count == 2,
+                  let choice = dev.selected[modules.item.path], choice.space.count == 2,
+                  choice.selectedFiles?.map({ ($0 as NSString).lastPathComponent }).sorted() == ["Swift-1.swiftmodule", "Swift-2.swiftmodule"]
+            else {
+                print("FAIL  Add shown files without changing hidden choices"); exit(1)
+            }
+            try await click(265, 80)
+            let individualFiles = mixed.plans.filter { if case .files = $0.proof { true } else { false } }
+            guard dev.selectedPlans == individualFiles.map({ $0 == modules ? choice : $0 }),
+                  dev.selectedPlans.reduce(0, { $0 + $1.space.count }) == 494 else {
+                print("FAIL  Select files only must preserve exclusions and leave whole folders out"); exit(1)
+            }
+            try await click(145, 301)
+            try await click(189, content.bounds.height - 34)
+            precondition(dev.selected[modules.item.path] == choice)
+            print("PASS  Filter, pick, apply and reopen individual development files")
             try await click(355, 80)
             guard dev.selectedPlans == mixed.plans, dev.selected.count == mixed.plans.count else {
                 print("FAIL  Select all must only include verified locations")
@@ -97,6 +219,12 @@ struct MenuSmoke {
             try await click(22, 23)
             guard case .batch(nil) = dev.page, !dev.acknowledged, dev.selectedPlans == mixed.plans else {
                 print("FAIL  Back must clear consent and keep the selection"); exit(1)
+            }
+            try await click(190, content.bounds.height - 34)
+            dev.acknowledged = true
+            try await click(51, content.bounds.height - 34)
+            guard case .batch(nil) = dev.page, !dev.acknowledged, dev.selectedPlans == mixed.plans else {
+                print("FAIL  Cancel must return to the review and clear consent"); exit(1)
             }
             try await click(22, 23)
             guard case .overview = dev.page, dev.selected.isEmpty else { print("FAIL  Exit review"); exit(1) }
@@ -118,16 +246,29 @@ struct MenuSmoke {
                 print("FAIL  Empty type must offer an all-types review"); exit(1)
             }
             dev.sampleReview = nil
-            dev.previewBatch(mixed.plans, all: true, checkingType: .bytecode)
-            dev.selected.insert(mixed.plans[0].item.path)
+            dev.previewBatch(Array(mixed.plans.prefix(2)), all: true, checkingType: .bytecode)
+            dev.select([mixed.plans[0]], include: true)
+            dev.inspect(mixed.plans[0])
+            precondition(dev.checking && dev.plan == mixed.plans[0])
+            dev.leaveItem(mixed.plans[0].item)
+            precondition(dev.checking && dev.selectedPlans == [mixed.plans[0]])
+            dev.inspect(mixed.plans[1])
             dev.close()
-            precondition(dev.checking && dev.selected.isEmpty && !dev.acknowledged)
-            dev.selected.insert(mixed.plans[0].item.path)
+            guard case .batch(nil) = dev.page, dev.checking, dev.selected.isEmpty, !dev.acknowledged, dev.plan == nil
+            else { print("FAIL  Closing inspected files did not clear consent"); exit(1) }
+            dev.select([mixed.plans[0]], include: true)
             dev.reviewSelection()
             guard case .batchConfirm(nil) = dev.page, !dev.checking, dev.selectedPlans == [mixed.plans[0]] else {
                 print("FAIL  Continue with the checked subset only"); exit(1)
             }
-            print("PASS  Per-type review, empty-state recovery, background checks and early continuation")
+            dev.sampleReview = mixed
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(22, 23)
+            try await click(55, content.bounds.height - 98)
+            guard case .batch(nil) = dev.page, dev.batch == mixed.plans, dev.selectedPlans == [mixed.plans[0]],
+                  !dev.acknowledged else { print("FAIL  Resume without selecting new results"); exit(1) }
+            dev.sampleReview = nil
+            print("PASS  Inspect during checks, pause on confirmation, resume and keep only explicit selections")
             dev.openGroup(.environment)
             try await Task.sleep(for: .milliseconds(260))
             try await click(160, 160)
@@ -135,6 +276,51 @@ struct MenuSmoke {
             dev.showConfirmation()
             guard case .detail = dev.page else { print("FAIL  Unverified confirmation"); exit(1) }
             let verified = Preview.developmentPlan(sample)
+            dev.sampleReview = mixed
+            let noCopy = sample.items.first { $0.kind == .uv }!
+            for item in [noCopy, sample.items[2], verified.item] {
+                dev.openGroup(item.kind)
+                dev.openItem(item)
+                if item == verified.item { dev.compare(item, retention: model.retention) }
+                try await Task.sleep(for: .milliseconds(260))
+                try await click(188, content.bounds.height - 34)
+                guard case .batch(nil) = dev.page, dev.batch == mixed.plans, dev.selected.isEmpty else {
+                    print("FAIL  Missing copy, protected and failed checks must offer a new review"); exit(1)
+                }
+            }
+            dev.select([verified], include: true)
+            let copy = DevArtifact(path: verified.reference!, kind: .node, space: verified.item.space,
+                                   latest: .distantPast, device: 1, inode: 99, blocked: nil)
+            dev.openItem(copy)
+            precondition(dev.protection(copy, retention: model.retention) == ReviewBlock.recovery.message)
+            dev.compare(copy, retention: model.retention)
+            dev.beginReview(retention: model.retention, allTypes: true)
+            guard case .detail = dev.page, dev.message == nil, dev.plan == nil else {
+                print("FAIL  Do not compare a recovery copy or replace a selection while inspecting it"); exit(1)
+            }
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(188, content.bounds.height - 34)
+            guard case .batch(nil) = dev.page, dev.selectedPlans == [verified], !dev.acknowledged else {
+                print("FAIL  Return to review without losing choices"); exit(1)
+            }
+            dev.leaveReview()
+            dev.sampleReview = nil
+            print("PASS  Review other locations from protected folders and keep recovery copies out of cleanup")
+            dev.preview(modules)
+            dev.page = .contents
+            dev.applyFiles(["outside-the-proof"])
+            guard case .contents = dev.page else { print("FAIL  Unverified file accepted"); exit(1) }
+            dev.applyFiles(choice.selectedFiles!)
+            guard case .confirm = dev.page, dev.plan == choice, !dev.acknowledged else {
+                print("FAIL  A single location must confirm only the chosen files"); exit(1)
+            }
+            dev.acknowledged = true
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(51, content.bounds.height - 34)
+            guard case .contents = dev.page, dev.plan == choice, !dev.acknowledged else {
+                print("FAIL  Cancel must reopen the individual choices and clear consent"); exit(1)
+            }
+            dev.close()
             dev.preview(verified)
             dev.showConfirmation()
             dev.confirm(retention: model.retention)
@@ -154,7 +340,7 @@ struct MenuSmoke {
             let matches = Preview.batch()
             dev.previewBatch(matches)
             precondition(dev.selected.isEmpty)
-            dev.selected.insert(matches[0].item.path)
+            dev.select([matches[0]], include: true)
             dev.inspect(matches[0])
             dev.leaveContents(matches[0].item)
             precondition(dev.selectedPlans == [matches[0]] && dev.plan == nil)
@@ -164,32 +350,52 @@ struct MenuSmoke {
             dev.acknowledged = true
             dev.confirmBatch(retention: model.retention)
             try await Task.sleep(for: .milliseconds(300))
-            guard case .result(let bulk) = dev.page, bulk.moved == matches[0].space else {
+            guard case .result(let bulk) = dev.page, bulk.files.moved == matches[0].space else {
                 print("FAIL  Simulated batch included unselected data")
                 exit(1)
             }
             print("PASS  Batch starts empty, preserves selection and processes only checked files")
-            dev.page = .overview
+            try await click(48, content.bounds.height - 34)
+            guard case .overview = dev.page, dev.scanStatus == nil, dev.inventory == nil else {
+                print("FAIL  Done should return without another development scan"); exit(1)
+            }
+            model.finishSampleScan?(Preview.example())
             dev.preview(verified)
             dev.showConfirmation()
             dev.acknowledged = true
             dev.confirm(retention: model.retention)
             try await Task.sleep(for: .milliseconds(300))
-            guard case .result(let receipt) = dev.page, receipt.moved == verified.space else {
+            guard case .result(let receipt) = dev.page, receipt.files.moved == verified.space else {
                 print("FAIL  Simulated development action")
                 exit(1)
             }
             print("PASS  Development tab, group and project controls, no unverified actions, consent and simulated move")
-            dev.page = .overview
+            try await click(204, content.bounds.height - 34)
+            guard case .overview = dev.page, dev.scanStatus != nil else {
+                print("FAIL  Scan again should request a fresh development scan"); exit(1)
+            }
+            dev.previewScan(sample)
+            model.finishSampleScan?(Preview.example())
+            print("PASS  Development results offer Done and Scan again as separate actions")
             model.screen = .overview
             model.beginReview()
             model.setHistory(true)
             let group = model.review!.groups.first { $0.id.kind == .chats }!
+            model.select(Array(group.items.prefix(3)), true)
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(348, content.bounds.height - 93)
+            guard let locked = model.review, !locked.historyEnabled,
+                  locked.selected.allSatisfy({ $0.kind == .cache }), locked.selected.space == model.cacheTotal else {
+                print("FAIL  Lock history must remove selected chats and keep caches"); exit(1)
+            }
+            model.setHistory(true)
             model.select(group.items, true)
             model.showConfirmation()
             model.confirmMove()
             guard case .confirmation = model.screen else { fatalError("Missing opt-in check") }
-            model.historyAcknowledged = true
+            try await Task.sleep(for: .milliseconds(260))
+            try await click(35, content.bounds.height - 88)
+            precondition(model.historyAcknowledged)
             controller.dismiss()
             try await Task.sleep(for: .milliseconds(450))
             precondition(model.review == nil && !model.historyAcknowledged && controller.visibleWindow == nil)

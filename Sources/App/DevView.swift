@@ -2,11 +2,13 @@ import SwiftUI
 
 struct DevView: View {
     let model: SweepModel
+    let compact: Bool
     private var dev: DevModel { model.development }
 
     var body: some View {
         switch dev.page {
         case .overview: dashboard
+        case .partial: DevPartialScan(dev: dev)
         case .folders: DevFolders(model: model)
         case .batch(let kind): DevBatch(model: model, kind: kind, confirming: false)
         case .batchConfirm(let kind): DevBatch(model: model, kind: kind, confirming: true)
@@ -16,7 +18,7 @@ struct DevView: View {
             } else { dashboard }
         case .detail(let item): DevDetail(model: model, item: item)
         case .contents:
-            if let plan = dev.plan { DevContents(dev: dev, plan: plan) }
+            if let plan = dev.plan { DevContents(model: model, plan: plan) }
         case .confirm:
             if let plan = dev.plan { DevConfirmation(model: model, plan: plan) }
         case .executing:
@@ -51,7 +53,10 @@ struct DevView: View {
                 }
                 .padding(22).frame(maxHeight: .infinity)
             } else if let inventory = dev.inventory {
-                if dev.groups.isEmpty {
+                if dev.groups.isEmpty && inventory.incomplete > 0 {
+                    Placeholder(symbol: "folder.badge.questionmark", title: "Partial scan",
+                                message: "Some folders could not be checked. Review the paths and try again.")
+                } else if dev.groups.isEmpty {
                     Placeholder(symbol: "folder", title: "No build folders found", message: "Add a project folder to expand the scan.")
                 } else {
                     ScrollView {
@@ -62,11 +67,12 @@ struct DevView: View {
                                 SectionLabel("\(dev.groups.count) types")
                                 Spacer()
                                 if inventory.incomplete > 0 {
-                                    Text("\(inventory.incomplete) incomplete").foregroundStyle(.orange)
+                                    Button("Partial scan (\(inventory.incomplete.formatted())) ›") { dev.page = .partial }
+                                        .buttonStyle(.plain).foregroundStyle(Theme.teal)
                                 }
                                 Text("Scanned \(inventory.date.formatted(date: .omitted, time: .shortened))")
                                     .foregroundStyle(.secondary)
-                            }.font(.system(size: 11)).padding(.horizontal, 20).padding(.vertical, 11)
+                            }.font(.system(size: 11)).padding(.horizontal, 20).padding(.vertical, compact ? 7 : 11)
                         }
                         LazyVStack(spacing: 0) {
                             ForEach(dev.groups) { group in
@@ -89,7 +95,10 @@ struct DevView: View {
             Hairline()
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Button { dev.page = .folders } label: { Label("Scan folders", systemImage: "folder") }
+                    Button { dev.message = nil; dev.page = .folders } label: {
+                        Label(dev.roots.skipped.isEmpty ? "Scan folders" : "Scan folders · \(dev.roots.skipped.count) skipped",
+                              systemImage: "folder")
+                    }
                         .buttonStyle(.plain).foregroundStyle(Theme.teal)
                         .disabled(dev.scanStatus != nil)
                     Spacer()
@@ -102,6 +111,8 @@ struct DevView: View {
                     }
                 } else if dev.inventory == nil {
                     PrimaryAction(title: "Scan development folders", symbol: "magnifyingglass") { dev.scan() }
+                } else if dev.groups.isEmpty, let inventory = dev.inventory, inventory.incomplete > 0 {
+                    PrimaryAction(title: "Review partial scan", symbol: "folder.badge.questionmark") { dev.page = .partial }
                 } else if dev.groups.isEmpty {
                     PrimaryAction(title: "Add project folder", symbol: "folder.badge.plus") { dev.updateRoots() }
                 } else {
@@ -119,7 +130,7 @@ struct DevView: View {
         return "\(group.items.count.formatted()) folders"
     }
 
-    private func summary(_ inventory: DevInventory) -> some View {
+    @ViewBuilder private func summary(_ inventory: DevInventory) -> some View {
         let splits = dev.groups.reduce(into: [Int64](repeating: 0, count: 3)) { parts, group in
             switch group.kind {
             case .node, .environment: parts[0] += group.space.bytes
@@ -129,14 +140,22 @@ struct DevView: View {
         }
         let total = splits.reduce(0, +)
         let labels = ["Dependencies", "Builds", "Tool caches"]
-        return VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(sizeText(total)).font(.system(size: 34, weight: .semibold, design: .rounded))
-                Text("Measured in \(inventory.items.count.formatted()) locations, including protected files")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+        let chart = StorageChart(labels: labels, sizes: splits)
+        let count = inventory.items.count == 1 ? "1 location" : "\(inventory.items.count.formatted()) locations"
+        if compact {
+            CompactSummary(total: total, note: count + " · includes protected files", chart: chart)
+                .padding(.horizontal, 19).padding(.top, 4).padding(.bottom, 9)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(sizeText(total)).font(.system(size: 34, weight: .semibold, design: .rounded))
+                    Text("Measured in \(count), including protected files")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                chart
             }
-            StorageChart(labels: labels, sizes: splits)
-        }.padding(.horizontal, 19).padding(.top, 3).padding(.bottom, 15)
+            .padding(.horizontal, 19).padding(.top, 3).padding(.bottom, 15)
+        }
     }
 }
 
@@ -234,30 +253,65 @@ extension DevArtifact {
     }
 }
 
+private struct DevPartialScan: View {
+    let dev: DevModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PageHeader("Partial scan", back: { dev.page = .overview })
+            ScrollView {
+                VStack(alignment: .leading, spacing: 15) {
+                    Text("Totals include only files AgentSweep could measure.").hint()
+                    if let inventory = dev.inventory {
+                        if inventory.incomplete > inventory.issues.count {
+                            SectionLabel("First \(inventory.issues.count) of \(inventory.incomplete.formatted()) issues")
+                        }
+                        ForEach(inventory.issues.indices, id: \.self) { index in
+                            let issue = inventory.issues[index]
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("~/" + issue.path).fontWeight(.medium).textSelection(.enabled)
+                                Text(explanation(issue.reason)).hint()
+                            }
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
+            }
+            Hairline()
+            HStack(spacing: 18) {
+                Button("Scan folders") { dev.message = nil; dev.page = .folders }
+                    .buttonStyle(.plain).foregroundStyle(Theme.teal)
+                PrimaryAction(title: "Scan again", symbol: "arrow.clockwise") {
+                    dev.page = .overview
+                    dev.scan()
+                }
+            }.padding(16)
+        }
+    }
+
+    private func explanation(_ reason: DevScanIssue.Reason) -> String {
+        switch reason {
+        case .addedFolder: "This added folder is missing or unavailable. Check its location or remove the entry in Scan folders."
+        case .unavailable: "Could not read the entire folder. Check access and try again."
+        case .depth: "This folder is beyond the 16-level search limit."
+        }
+    }
+}
+
 private struct DevFolders: View {
     let model: SweepModel
 
     var body: some View {
         @Bindable var dev = model.development
         VStack(spacing: 0) {
-            PageHeader("Scan folders", back: { dev.message = nil; dev.page = .overview })
+            PageHeader("Scan folders", back: dev.leaveFolders)
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
                     Toggle("Repeat with agent scans", isOn: $dev.autoScan).toggleStyle(.switch).controlSize(.small)
-                    Text("AgentSweep checks project folders up to 16 levels deep. It skips symbolic links, hidden projects and external volumes.").hint()
-                    if !dev.roots.isEmpty {
-                        SectionLabel("Added folders")
-                        ForEach(dev.roots, id: \.self) { root in
-                            HStack {
-                                Text("~/" + root).lineLimit(2).truncationMode(.middle)
-                                Spacer()
-                                IconButton(symbol: "minus.circle", label: "Stop scanning this folder") {
-                                    dev.updateRoots(removing: root)
-                                }.disabled(dev.scanStatus != nil)
-                            }
-                        }
-                    }
+                    Text("Skip a folder to keep it and its contents out of Development scans and cleanup. This does not change the Agents tab.").hint()
+                    folders(dev.roots.skipped, skipping: true)
+                    folders(dev.roots.added, skipping: false)
                     SectionLabel("Project locations")
+                    Text("Searches up to 16 levels deep. Skips symbolic links, hidden projects and external volumes.").hint()
                     Text(DevRoots.projects.map { "~/" + $0 }.joined(separator: "\n"))
                         .font(.system(size: 12, design: .monospaced)).textSelection(.enabled).lineSpacing(4)
                     SectionLabel("Shared tools")
@@ -270,8 +324,28 @@ private struct DevFolders: View {
             }
             Hairline()
             if let message = dev.message { Text(message).hint().padding(.horizontal, 17).padding(.top, 10) }
-            PrimaryAction(title: "Add project folder", symbol: "folder.badge.plus") { dev.updateRoots() }
-                .disabled(dev.scanStatus != nil).padding(16)
+            HStack(spacing: 18) {
+                Button { dev.updateRoots(skipping: true) } label: {
+                    Label("Skip folder…", systemImage: "eye.slash")
+                }.buttonStyle(.plain).foregroundStyle(Theme.teal)
+                PrimaryAction(title: "Add project folder", symbol: "folder.badge.plus") { dev.updateRoots() }
+            }.disabled(dev.scanStatus != nil).padding(16)
+        }
+    }
+
+    @ViewBuilder private func folders(_ paths: [String], skipping: Bool) -> some View {
+        if !paths.isEmpty {
+            SectionLabel(skipping ? "Skipped folders" : "Added folders")
+            ForEach(paths, id: \.self) { root in
+                HStack {
+                    Text("~/" + root).lineLimit(2).truncationMode(.middle).help("~/" + root)
+                    Spacer()
+                    IconButton(symbol: skipping ? "arrow.uturn.backward.circle" : "minus.circle",
+                               label: skipping ? "Remove ~/\(root) from the skip list" : "Stop scanning ~/\(root)") {
+                        model.development.updateRoots(skipping: skipping, removing: root)
+                    }
+                }
+            }
         }
     }
 }
@@ -288,10 +362,8 @@ private struct DevBatch: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(confirming ? "Confirm cleanup" : "Review cleanup", back: {
-                if confirming {
-                    dev.acknowledged = false
-                    dev.page = .batch(kind)
-                } else { dev.leaveReview() }
+                if confirming { dev.cancelConfirmation() }
+                else { dev.leaveReview() }
             })
             if confirming { confirmation }
             else { review }
@@ -306,7 +378,7 @@ private struct DevBatch: View {
                 Spacer()
                 Text("\(dev.completed.formatted()) of \(dev.batchCount.formatted())")
                     .monospacedDigit().foregroundStyle(.secondary)
-                Button("Stop") { dev.stopBatchCheck() }
+                Button("Pause") { dev.pauseBatchCheck() }
                     .buttonStyle(.plain).foregroundStyle(Theme.teal)
             }.font(.system(size: 12, weight: .medium))
             ProgressView(value: Double(dev.completed), total: Double(max(1, dev.batchCount)))
@@ -317,7 +389,9 @@ private struct DevBatch: View {
     private var review: some View {
         let plans = dev.batch
         let chosen = dev.selectedPlans
+        let allSelected = chosen.count == plans.count && chosen.allSatisfy { $0.selectedFiles == nil }
         let total = chosen.reduce(Space()) { $0 + $1.space }
+        let folders = chosen.filter(\.movesFolder).count
         let groups = Dictionary(grouping: plans, by: \.item.kind)
         let kinds = plans.reduce(into: [DevKind]()) { types, plan in
             if !types.contains(plan.item.kind) { types.append(plan.item.kind) }
@@ -327,12 +401,14 @@ private struct DevBatch: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if !dev.checking && dev.completed < dev.batchCount {
-                        Label("Stopped after \(dev.completed.formatted()) of \(dev.batchCount.formatted()) locations.", systemImage: "pause.circle")
+                        Label("Paused after \(dev.completed.formatted()) of \(dev.batchCount.formatted()) locations.", systemImage: "pause.circle")
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     if plans.isEmpty {
                         if dev.checking {
                             Text("You can select files as soon as they pass the checks. It’s safe to close the panel while you wait.").hint()
+                        } else if dev.canResume(retention: model.retention) {
+                            Text("Resume checks to look for files you can move to Trash.").hint()
                         } else {
                             Label("Nothing ready to move", systemImage: "lock")
                                 .font(.system(size: 18, weight: .semibold))
@@ -341,17 +417,25 @@ private struct DevBatch: View {
                             }
                         }
                     } else {
-                        HStack {
+                        HStack(spacing: 12) {
                             Text("\(sizeText(dev.verifiedBytes)) verified")
                                 .font(.system(size: 21, weight: .semibold, design: .rounded))
+                                .lineLimit(1).minimumScaleFactor(0.82)
                             Spacer()
-                            Button(dev.selected.count == plans.count ? "Clear all" : "Select all") {
-                                dev.selected = dev.selected.count == plans.count ? [] : Set(plans.map(\.item.path))
+                            if plans.contains(where: \.movesFolder) && plans.contains(where: { !$0.movesFolder }) {
+                                Button("Select files only") {
+                                    let files = plans.filter { !$0.movesFolder }.map { dev.selected[$0.item.id] ?? $0 }
+                                    dev.select(files, include: true, replacing: true)
+                                }.buttonStyle(.plain).foregroundStyle(Theme.teal)
+                                    .help("Keep your file choices, add other verified files and leave whole folders out.")
+                            }
+                            Button(allSelected ? "Clear all" : "Select all") {
+                                dev.select(plans, include: !allSelected, replacing: true)
                             }.buttonStyle(.plain).foregroundStyle(Theme.teal)
                         }
                         Text(dev.checking
-                             ? "Select what to move to Trash. Opening details or continuing stops the remaining checks."
-                             : "Select what to move to Trash. Open a row to see which files qualify and how to restore them.").hint()
+                             ? "Checks continue while you inspect results. Choose Continue to pause and review your selection."
+                             : "Select what to move to Trash. Open a row to choose individual files or check how to rebuild a folder.").hint()
                         ForEach(kinds, id: \.self) { type in
                             if let entries = groups[type] { readyGroup(entries) }
                         }
@@ -372,7 +456,9 @@ private struct DevBatch: View {
             VStack(spacing: 10) {
                 if !dev.checking && (plans.isEmpty || dev.completed < dev.batchCount) {
                     HStack {
-                        Button("Check again") { dev.beginReview(retention: model.retention) }
+                        Button(dev.canResume(retention: model.retention) ? "Resume checks" : "Check again") {
+                            dev.beginReview(retention: model.retention)
+                        }
                             .buttonStyle(.plain).foregroundStyle(Theme.teal)
                         Spacer()
                         if plans.isEmpty { AgeMenu(model: model) }
@@ -388,7 +474,11 @@ private struct DevBatch: View {
                     }
                 } else {
                     HStack {
-                        Text("\(fileCount(total.count)) selected")
+                        if folders == 0 {
+                            Text("\(fileCount(total.count)) selected")
+                        } else {
+                            Text("\(fileCount(total.count)) · includes \(folders.formatted()) whole \(folders == 1 ? "folder" : "folders")")
+                        }
                         Spacer()
                         Text(sizeText(total.bytes)).fontWeight(.semibold)
                     }.font(.system(size: 12)).monospacedDigit()
@@ -401,14 +491,14 @@ private struct DevBatch: View {
 
     @ViewBuilder private func readyGroup(_ plans: [DevPlan]) -> some View {
         let kind = plans[0].item.kind
-        let ids = Set(plans.map(\.item.id))
-        let count = dev.selected.intersection(ids).count
+        let choices = plans.compactMap { dev.selected[$0.item.id] }
+        let selected = choices.reduce(Space()) { $0 + $1.space }
         let total = plans.reduce(Space()) { $0 + $1.space }
+        let partial = selected.count > 0 && selected.count < total.count
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                SelectionBox(count: count, total: plans.count, label: "Include \(kind.rawValue)") { include in
-                    if include { dev.selected.formUnion(ids) }
-                    else { dev.selected.subtract(ids) }
+                SelectionBox(count: selected.count, total: total.count, label: "Include \(kind.rawValue)") { include in
+                    dev.select(plans, include: include)
                 }
                 Button {
                     if plans.count == 1 { dev.inspect(plans[0]) }
@@ -418,11 +508,12 @@ private struct DevBatch: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(kind.rawValue).fontWeight(.medium)
-                            Text(selectionSummary(plans, count: count))
+                            Text(partial ? "\(selected.count.formatted()) of \(fileCount(total.count)) selected" :
+                                    selectionSummary(plans, count: choices.count))
                                 .font(.system(size: 11)).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 3)
-                        Text(sizeText(total.bytes)).monospacedDigit()
+                        Text(sizeText(partial ? selected.bytes : total.bytes)).monospacedDigit()
                         Image(systemName: expanded.contains(kind) ? "chevron.down" : "chevron.right")
                             .font(.caption).foregroundStyle(.secondary)
                     }.frame(minHeight: 52).contentShape(Rectangle())
@@ -432,14 +523,12 @@ private struct DevBatch: View {
         if expanded.contains(kind) {
             ForEach(plans, id: \.item.path) { entry in
                 HStack(spacing: 9) {
-                    Toggle("Include \(entry.item.displayPath)", isOn: Binding(
-                        get: { dev.selected.contains(entry.item.path) },
-                        set: { include in
-                            if include { dev.selected.insert(entry.item.path) }
-                            else { dev.selected.remove(entry.item.path) }
-                        }
-                    )).labelsHidden().toggleStyle(.checkbox)
-                    Button { dev.inspect(entry) } label: { row(entry) }.buttonStyle(.plain)
+                    let choice = dev.selected[entry.item.id]
+                    SelectionBox(count: choice?.space.count ?? 0, total: entry.space.count,
+                                 label: "Include \(entry.item.displayPath)") { include in
+                        dev.select([entry], include: include)
+                    }
+                    Button { dev.inspect(entry) } label: { row(choice ?? entry) }.buttonStyle(.plain)
                 }.padding(.horizontal, 12).padding(.vertical, 4)
             }
         }
@@ -447,7 +536,7 @@ private struct DevBatch: View {
 
     private func selectionSummary(_ plans: [DevPlan], count: Int) -> String {
         if plans.count == 1 { return plans[0].summary }
-        let folders = plans.filter { if case .folder = $0.proof { true } else { false } }.count
+        let folders = plans.filter(\.movesFolder).count
         let selected = "\(count.formatted()) of \(plans.count.formatted()) selected"
         if folders > 0 {
             return "\(folders) whole \(folders == 1 ? "folder" : "folders") · " + selected
@@ -490,10 +579,9 @@ private struct DevBatch: View {
     }
 
     private var confirmation: some View {
-        @Bindable var dev = model.development
         let plans = dev.selectedPlans
         let total = plans.reduce(Space()) { $0 + $1.space }
-        let folders = plans.filter { if case .folder = $0.proof { true } else { false } }.count
+        let folders = plans.filter(\.movesFolder).count
         return VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -507,22 +595,17 @@ private struct DevBatch: View {
                     ForEach(plans, id: \.item.path) { entry in
                         VStack(alignment: .leading, spacing: 8) {
                             row(entry)
-                            if case .folder = entry.proof {
-                                Text(entry.explanation).hint()
-                                if let path = entry.reference { Text("Keep ~/" + path).hint() }
-                            }
+                            SelectedFilePaths(plan: entry)
+                            if entry.movesFolder { Text(entry.explanation).hint() }
+                            if let path = entry.reference { Text("Keep ~/" + path).hint() }
                         }.padding(12).card()
                     }
                 }.padding(17)
             }
             Hairline()
-            VStack(spacing: 12) {
-                Toggle("I’ve stopped affected builds and checked the selection.", isOn: $dev.acknowledged)
-                    .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
-                PrimaryAction(title: "Move to Trash", destructive: true, symbol: "trash") {
-                    dev.confirmBatch(retention: model.retention)
-                }.disabled(!dev.acknowledged || plans.isEmpty)
-            }.padding(17)
+            DevApproval(dev: dev, consent: "I’ve stopped affected builds and checked the selection.") {
+                dev.confirmBatch(retention: model.retention)
+            }
         }
     }
 

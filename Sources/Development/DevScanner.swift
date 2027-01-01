@@ -9,7 +9,7 @@ final class DevScanner {
 
     init(disk: DeveloperDisk) { self.disk = disk }
 
-    func scan(extraRoots: [String] = [], at date: Date = Date(), docker: (() throws -> [DockerRecord])? = nil,
+    func scan(at date: Date = Date(), docker: (() throws -> [DockerRecord])? = nil,
               progress: (String, Int) -> Void = { _, _ in }) throws -> DevInventory {
         result = DevInventory(date: date)
         seenFolders = []
@@ -37,12 +37,15 @@ final class DevScanner {
                     try self.measure(root + "/" + name, kind: .playwright, inputs: nil)
                 }
             } catch is CancellationError { throw CancellationError() }
-            catch { result.incomplete += 1 }
+            catch { result.recordIssue(root) }
         }
-        let roots = DevRoots.projects + extraRoots.filter(DevRoots.validExtraRoot)
-        for root in Set(roots).sorted() {
+        for root in Set(disk.roots.projectsToScan).sorted() {
             try Task.checkCancellation()
-            guard disk.metadata(root) != nil else { continue }
+            guard !disk.roots.skips(root) else { continue }
+            guard disk.metadata(root) != nil else {
+                if disk.roots.added.contains(root) { result.recordIssue(root, .addedFolder) }
+                continue
+            }
             progress(root, result.items.count)
             try search(root, depth: 0, progress: progress)
         }
@@ -51,7 +54,7 @@ final class DevScanner {
 
     private func search(_ folder: String, depth: Int, progress: (String, Int) -> Void) throws {
         try Task.checkCancellation()
-        guard depth <= 16 else { result.incomplete += 1; return }
+        guard depth <= 16 else { result.recordIssue(folder, .depth); return }
         var names = Set<String>()
         var folders: [(String, ino_t)] = []
         do {
@@ -62,33 +65,30 @@ final class DevScanner {
             }
             guard seenFolders.insert(info.st_ino).inserted else { return }
         } catch is CancellationError { throw CancellationError() }
-        catch { result.incomplete += 1; return }
+        catch { result.recordIssue(folder); return }
 
         for (name, inode) in folders {
             try Task.checkCancellation()
             guard !seenFolders.contains(inode), Rule.validPath(name) else { continue }
             let path = folder + "/" + name
+            guard !disk.roots.skips(path) else { continue }
             var kind = DevRoots.kind(name: name, parentNames: names)
-            if kind == .environment || DevRoots.environments.contains(folder) {
+            if kind == .environment || (DevRoots.environments.contains(folder) && DevRoots.projectFolder(name)) {
                 if disk.metadata(path + "/pyvenv.cfg") != nil { kind = .environment }
                 else if name != ".venv" { kind = nil }
             }
             if let kind {
                 if result.items.count % 20 == 0 || kind != .bytecode { progress(kind.rawValue, result.items.count) }
                 try measure(path, kind: kind, inputs: names)
-            } else if !name.hasPrefix(".") && !Self.excluded(name) {
+            } else if DevRoots.projectFolder(name) {
                 try search(path, depth: depth + 1, progress: progress)
             }
         }
     }
 
-    private static func excluded(_ name: String) -> Bool {
-        ["vendor", "Pods", "DerivedData", "Carthage", "Library", "System", "Trash"].contains(name)
-            || ["app", "bundle", "framework", "photoslibrary", "xcodeproj", "xcworkspace"].contains((name as NSString).pathExtension)
-    }
-
     private func measure(_ path: String, kind: DevKind, inputs: Set<String>?) throws {
-        guard let root = disk.metadata(path), root.st_mode & S_IFMT == S_IFDIR,
+        guard !disk.roots.skips(path, includingChildren: true),
+              let root = disk.metadata(path), root.st_mode & S_IFMT == S_IFDIR,
               seenFolders.insert(root.st_ino).inserted else { return }
         var usage = Space()
         var latest = DeveloperDisk.modified(root)
@@ -122,7 +122,7 @@ final class DevScanner {
             }
         } catch is CancellationError { throw CancellationError() }
         catch {
-            result.incomplete += 1
+            result.recordIssue(path)
             blocked = ReviewBlock.unavailable.message
         }
         guard usage.bytes > 0 || blocked == ReviewBlock.unavailable.message else { return }

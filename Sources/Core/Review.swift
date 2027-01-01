@@ -50,6 +50,33 @@ struct Review: Sendable {
         groups.flatMap { group in group.items.filter { selection.contains($0.id) } }
     }
 
+    // The panels only need counts and sizes. Build the full list of selected files at confirmation.
+    struct Summary {
+        var byGroup: [ItemGroup.ID: Space] = [:]
+        var total = Space()
+        var history = Space()
+
+        subscript(_ group: ItemGroup) -> Space { byGroup[group.id] ?? Space() }
+    }
+
+    func selectedSpace(in items: [Item]) -> Space {
+        var amount = Space()
+        for item in items where selection.contains(item.id) { amount.add(item.bytes) }
+        return amount
+    }
+
+    var summary: Summary {
+        var result = Summary()
+        guard !selection.isEmpty else { return result }
+        for group in groups where historyEnabled || !group.id.kind.needsOptIn {
+            let amount = selectedSpace(in: group.items)
+            result.byGroup[group.id] = amount
+            result.total = result.total + amount
+            if group.id.kind.needsOptIn { result.history = result.history + amount }
+        }
+        return result
+    }
+
     mutating func setHistoryEnabled(_ enabled: Bool) {
         historyEnabled = enabled
         if !enabled {

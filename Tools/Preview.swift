@@ -6,7 +6,7 @@ enum Trash {
                             progress: @Sendable (Int) -> Void) -> DevOutcome {
         guard acknowledged, let first = plans.first else { return DevOutcome(block: .notVerified) }
         if first.irreversible { return DevOutcome(toolFinished: true) }
-        return DevOutcome(moved: plans.reduce(Space()) { $0 + $1.space })
+        return DevOutcome(files: Outcome(moved: plans.reduce(Space()) { $0 + $1.space }))
     }
 
     static func execute(_ plan: CleanupPlan, progress: @Sendable (Int) -> Void) -> Outcome {
@@ -38,8 +38,7 @@ struct Preview {
         }
     }
 
-    static func development() -> DevInventory {
-        let date = Date()
+    static func development(at date: Date = Date()) -> DevInventory {
         var result = DevInventory(date: date)
         func add(_ path: String, _ kind: DevKind, _ mb: Int64, age: Double = 81, reason: String? = nil) {
             result.items.append(DevArtifact(path: path, kind: kind, space: Space(bytes: mb * 1_000_000, count: 231),
@@ -66,7 +65,7 @@ struct Preview {
         let item = inventory.items[0]
         let rebuild = Rebuild(reference: "Code/atlas-clean/node_modules", instruction: "npm ci",
                               stamp: Data(), space: item.space)
-        return DevPlan(item: item, retention: Retention(), roots: [], reference: rebuild.reference, proof: .folder(rebuild))
+        return DevPlan(item: item, retention: Retention(), roots: DevRoots(), reference: rebuild.reference, proof: .folder(rebuild))
     }
 
     static func mixedReview(_ inventory: DevInventory) -> DevBatchReview {
@@ -106,7 +105,7 @@ struct Preview {
                                         modifiedSeconds: 1_755_648_100, modifiedNanos: 0, changedSeconds: 0, changedNanos: 0)
                 return VerifiedFile(path: item.path + "/" + prefix + String(number) + suffix, fingerprint: stamp, evidence: Data())
             }
-            result.include(DevPlan(item: item, retention: Retention(), roots: [], reference: nil, proof: .files(files)))
+            result.include(DevPlan(item: item, retention: Retention(), roots: DevRoots(), reference: nil, proof: .files(files)))
         }
         return result
     }
@@ -122,12 +121,11 @@ struct Preview {
             }
             let item = DevArtifact(path: folder, kind: .bytecode, space: Space(bytes: Int64(count) * stamp.bytes, count: count),
                                    latest: stamp.modified, device: 1, inode: ino_t(index + 1), blocked: nil)
-            return DevPlan(item: item, retention: Retention(), roots: [], reference: nil, proof: .files(files))
+            return DevPlan(item: item, retention: Retention(), roots: DevRoots(), reference: nil, proof: .files(files))
         }
     }
 
-    static func example(compact: Bool = false) -> Inventory {
-        let now = Date()
+    static func example(compact: Bool = false, at now: Date = Date()) -> Inventory {
         var locations: [Location] = []
         func add(_ root: String, kind: Kind, count: Int, bytes: Int64, age: Int = 75) {
             let source = Catalog.byRoot[root]!
@@ -183,7 +181,10 @@ struct Preview {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let framed = CommandLine.arguments.contains("--readme")
-        let inventory = example(compact: framed)
+        // A fixed sample clock keeps the documentation and website examples consistent.
+        let sampleDate = DateComponents(year: 2026, month: 12, day: 26, hour: 9, minute: 41)
+        let now = framed ? Calendar.current.date(from: sampleDate) ?? Date() : Date()
+        let inventory = example(compact: framed, at: now)
         let examples = ["light-overview", "dark-development", "light-review", "dark-verified",
                         "light-activity", "dark-batch"]
         let frames: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]
@@ -213,6 +214,13 @@ struct Preview {
                 let filename = framed ? documentationNames[name] ?? name : name
                 try png.write(to: folder.appendingPathComponent("\(scheme)-\(filename).png"))
             }
+            model.refresh()
+            model.stopScan()
+            try render("stopped")
+            model.refresh()
+            model.finishSampleScan?(nil)
+            try render("scan-error")
+            model.refresh()
             let samples: [Int64] = [1200, 1700, 2100, 1500, 1820, 1430, 1700, 1900, 2230]
             for (index, amount) in samples.enumerated() {
                 var previous = inventory.agents.flatMap(\.locations)
@@ -221,27 +229,49 @@ struct Preview {
                 let date = inventory.date.addingTimeInterval(Double(index - samples.count) * 86_400)
                 model.display(Inventory(date: date, freeBytes: nil, locations: previous), finished: true)
             }
-            model.display(inventory, finished: true)
+            model.finishSampleScan?(inventory)
             try render("overview")
+            try render("overview-small", height: 360)
+            model.refresh()
+            try render("scanning")
+            try render("scanning-small", height: 360)
+            model.stopScan()
+            try render("previous")
+            model.refresh()
+            model.finishSampleScan?(inventory)
             model.screen = .development
             let dev = model.development
-            let sample = development()
-            var overview = sample
-            if framed {
-                overview.items = sample.items.filter { [.node, .environment, .xcode, .pnpm].contains($0.kind) }
-            }
+            let sample = development(at: now)
             dev.previewScan()
             try render("preparing")
             dev.toggleQueuedReview(retention: model.retention)
             try render("queued")
             dev.stop()
-            dev.display(overview)
+            dev.display(sample)
             try render("development")
             try render("development-small", height: 360)
+            var partial = DevInventory(date: now)
+            partial.recordIssue("Freelance/Beacon", .addedFolder)
+            dev.display(partial)
+            try render("partial-empty", height: 360)
+            partial.items = sample.items
+            partial.recordIssue("Development/Horizon/.build")
+            partial.recordIssue("Development/" + String(repeating: "module/", count: 16) + "render", .depth)
+            dev.display(partial)
+            try render("partial-summary")
+            dev.page = .partial
+            try render("partial")
+            try render("partial-small", height: 360)
+            dev.page = .overview
+            dev.display(sample)
             dev.openGroup(.node)
             try render("projects")
             dev.openItem(sample.items[0])
             try render("requirements")
+            dev.message = ReviewBlock.notVerified.message
+            try render("no-match", height: 360)
+            dev.openItem(sample.items.first { $0.kind == .uv }!)
+            try render("no-copy")
             dev.openItem(sample.items[2])
             try render("protected")
             dev.preview(developmentPlan(sample))
@@ -253,10 +283,25 @@ struct Preview {
             dev.close()
             let mixed = mixedReview(sample)
             dev.previewBatch(mixed.plans, all: true, excluded: mixed.kept)
-            dev.selected = Set(mixed.plans.filter { $0.item.kind != .node }.map(\.item.path))
+            dev.select(mixed.plans.filter { $0.item.kind != .node }, include: true)
             try render("batch")
             try render("batch-small", height: 360)
-            dev.selected.insert(sample.items[0].path)
+            if let entry = mixed.plans.first(where: { $0.item.kind == .swift }),
+               case .files(let files) = entry.proof {
+                dev.inspect(entry)
+                try render("project-files")
+                try render("project-files-small", height: 360)
+                dev.applyFiles(Set(files.prefix(2).map(\.path)))
+                try render("project-subset")
+                if let subset = dev.selected[entry.item.id] {
+                    dev.select([subset], include: true, replacing: true)
+                    dev.reviewSelection()
+                    try render("subset-confirm")
+                    dev.page = .batch(nil)
+                }
+            }
+            dev.select(mixed.plans, include: true)
+            try render("batch-folders")
             dev.reviewSelection()
             try render("batch-confirm")
             try render("batch-confirm-small", height: 360)
@@ -264,26 +309,49 @@ struct Preview {
             try render("kept")
             dev.previewBatch(mixed.plans, all: true, excluded: [], checkingType: .bytecode)
             try render("checking")
+            dev.pauseBatchCheck()
+            try render("paused")
             dev.close()
             dev.leaveReview()
             dev.openItem(sample.items[6])
             try render("sdk")
             let uv = sample.items.first { $0.kind == .uv }!
             let copy = Rebuild(reference: "Code/rebuilt-cache/uv", instruction: "uv", stamp: Data(), space: uv.space)
-            dev.preview(DevPlan(item: uv, retention: Retention(), roots: [], reference: copy.reference,
+            dev.preview(DevPlan(item: uv, retention: Retention(), roots: DevRoots(), reference: copy.reference,
                                 proof: .manager(copy, executable: "simulated")))
             dev.showConfirmation()
             try render("prune")
+            try render("prune-small", height: 360)
             dev.close()
             dev.page = .folders
             try render("folders")
+            dev.chooseFolder = { _ in "Development/client-work" }
+            dev.updateRoots(skipping: true)
+            try render("skipped")
+            try render("skipped-small", height: 360)
+            dev.updateRoots(skipping: true, removing: "Development/client-work")
+            dev.display(sample)
+            try render("folders-restored")
+            dev.page = .result(DevOutcome(files: Outcome(moved: Space(bytes: 370_000_000, count: 210),
+                                                         changed: 2, failures: 1, stopped: 14), block: .cancelled))
+            try render("dev-result")
+            try render("dev-result-small", height: 360)
+            dev.page = .result(DevOutcome(files: Outcome(failures: 231)))
+            try render("dev-failed")
+            dev.page = .result(DevOutcome(toolUnconfirmed: true))
+            try render("dev-unconfirmed")
+            dev.page = .overview
             dev.close()
-            model.screen = .activity
+            model.showActivity()
             try render("activity")
+            model.screen = .details(.codex, fromActivity: true)
+            try render("growth")
+            try render("growth-small", height: 360)
             model.screen = .details(.codex)
             try render("details")
             model.beginReview()
             try render("review")
+            try render("review-small", height: 360)
             model.showConfirmation()
             try render("confirm")
             model.screen = .review
@@ -293,12 +361,17 @@ struct Preview {
             model.screen = .files(group.id)
             try render("files")
             model.screen = .review
+            model.select(Array(group.items.prefix(3)), true)
+            try render("history-selected")
+            try render("history-selected-small", height: 360)
             model.select(group.items, true)
             model.showConfirmation()
             try render("history")
+            try render("history-small", height: 360)
             model.closePanel()
             precondition(model.review == nil && !model.historyAcknowledged)
-            model.screen = .settings
+            model.checkForUpdates = {}
+            model.screen = .settings(fromDevelopment: false)
             try render("settings")
             model.screen = .done(Outcome(moved: Space(bytes: 370_000_000, count: 210), changed: 2, failures: 1))
             try render("result")

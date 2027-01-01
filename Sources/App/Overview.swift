@@ -1,5 +1,20 @@
 import SwiftUI
 
+struct AgentScanButton: View {
+    let model: SweepModel
+
+    var body: some View {
+        if case .scanning(let progress) = model.scan {
+            IconButton(symbol: "stop.circle", label: "Stop agent scan") { model.stopScan() }
+                .accessibilityValue(progress)
+                .keyboardShortcut(".")
+        } else {
+            IconButton(symbol: "arrow.clockwise", label: "Scan now") { model.refresh() }
+                .keyboardShortcut("r")
+        }
+    }
+}
+
 struct DashboardHeader: View {
     let model: SweepModel
     let development: Bool
@@ -19,16 +34,13 @@ struct DashboardHeader: View {
                             .keyboardShortcut("r")
                     }
                 } else {
-                    IconButton(symbol: "chart.xyaxis.line", label: "Storage activity") { model.screen = .activity }
-                    if model.scanning != nil {
-                        ProgressView().controlSize(.small).frame(width: 26)
-                    } else {
-                        IconButton(symbol: "arrow.clockwise", label: "Scan now") { model.refresh() }
-                            .keyboardShortcut("r")
-                    }
+                    IconButton(symbol: "chart.xyaxis.line", label: "Storage activity") { model.showActivity() }
+                    AgentScanButton(model: model)
                 }
-                IconButton(symbol: "gearshape", label: "Settings") { model.screen = .settings }
-                    .keyboardShortcut(",")
+                IconButton(symbol: "gearshape", label: "Settings") {
+                    model.screen = .settings(fromDevelopment: development)
+                }
+                .keyboardShortcut(",")
             }
             .padding(.horizontal, 15)
             .frame(height: 49)
@@ -49,47 +61,24 @@ struct DashboardHeader: View {
 
 struct Overview: View {
     let model: SweepModel
+    let compact: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             DashboardHeader(model: model, development: false)
 
             if let inventory = model.inventory {
-                StorageSummary(
-                    usage: inventory.usage, freeBytes: inventory.freeBytes,
-                    partial: model.measuringOther, change: model.change
-                )
-                .padding(.horizontal, 19)
-                .padding(.top, 4)
-                .padding(.bottom, 17)
-                Hairline()
-                HStack {
-                    SectionLabel(inventory.agents.count == 1 ? "1 source" : "\(inventory.agents.count) sources")
-                    Spacer()
-                    if model.scanFailed {
-                        Text("Scan failed · Showing last scan").foregroundStyle(.orange)
-                    } else if let scanning = model.scanning {
-                        Text(scanning).foregroundStyle(.secondary)
-                    } else if !inventory.incomplete.isEmpty {
-                        Button {
-                            model.screen = .limits
-                        } label: {
-                            Label("Partial scan", systemImage: "exclamationmark.triangle")
-                        }
-                        .foregroundStyle(.orange).buttonStyle(.plain)
-                    } else {
-                        Text("Scanned \(inventory.date.formatted(date: .omitted, time: .shortened))")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .font(.system(size: 11))
-                .padding(.horizontal, 20)
-                .padding(.vertical, 11)
+                if !compact || inventory.agents.isEmpty { summary(inventory) }
                 if inventory.agents.isEmpty {
-                    Placeholder(symbol: "tray", title: model.scanning == nil ? "No files found" : "Checking storage",
-                                message: model.scanning ?? "No files were found in supported folders.")
+                    if case .scanning(let progress) = model.scan {
+                        Placeholder(symbol: "magnifyingglass", title: "Checking storage", message: progress)
+                    } else {
+                        Placeholder(symbol: "tray", title: "No files found",
+                                    message: "No files were found in supported folders.")
+                    }
                 } else {
                     ScrollView {
+                        if compact { VStack(spacing: 0) { summary(inventory) } }
                         LazyVStack(spacing: 0) {
                             ForEach(inventory.agents) { entry in
                                 AgentRow(usage: entry, eligible: model.cacheByAgent[entry.agent] ?? Space()) {
@@ -116,22 +105,60 @@ struct Overview: View {
                                   detail: model.cacheTotal.count > 0 ? sizeText(model.cacheTotal.bytes) : nil) {
                         model.beginReview()
                     }
-                    .disabled(model.scanFailed || inventory.agents.isEmpty)
+                    .disabled(model.scan == .failed || inventory.agents.isEmpty)
                     .help("Review older caches. Logs and chats need separate approval.")
                 }
                 .padding(.horizontal, 17)
                 .padding(.top, 12)
                 .padding(.bottom, 16)
-            } else if model.scanFailed {
-                Placeholder(symbol: "externaldrive.badge.exclamationmark", title: "Can’t scan this home folder",
-                            message: "Check that the folder is available on a local disk and try again.")
-                PrimaryAction(title: "Try again") { model.refresh() }.padding(17)
             } else {
-                Placeholder(symbol: "magnifyingglass", title: "Checking agent storage",
-                            message: model.scanning ?? "Preparing the first scan…")
-                Text("Only file names and metadata are checked.").hint().padding(18)
+                switch model.scan {
+                case .failed:
+                    Placeholder(symbol: "externaldrive.badge.exclamationmark", title: "Can’t scan this home folder",
+                                message: "Check that the folder is available on a local disk and try again.")
+                    PrimaryAction(title: "Try again") { model.refresh() }.padding(17)
+                case .stopped:
+                    Placeholder(symbol: "stop.circle", title: "Scan stopped",
+                                message: "Start a new scan to measure agent storage. No files have been moved.")
+                    PrimaryAction(title: "Scan again") { model.refresh() }.padding(17)
+                case .scanning(let progress):
+                    Placeholder(symbol: "magnifyingglass", title: "Checking agent storage", message: progress)
+                    Text("Only file names and metadata are checked.").hint().padding(18)
+                case .idle:
+                    PrimaryAction(title: "Scan now") { model.refresh() }.padding(17)
+                }
             }
         }
+    }
+
+    @ViewBuilder private func summary(_ inventory: Inventory) -> some View {
+        StorageSummary(usage: inventory.usage, freeBytes: inventory.freeBytes, partial: model.measuringOther,
+                       change: model.change, compact: compact)
+            .padding(.horizontal, 19).padding(.top, 4).padding(.bottom, compact ? 9 : 17)
+        Hairline()
+        HStack {
+            SectionLabel(inventory.agents.count == 1 ? "1 source" : "\(inventory.agents.count) sources")
+            Spacer()
+            switch model.scan {
+            case .failed:
+                Text("Scan failed · Showing last scan").foregroundStyle(.orange)
+            case .stopped:
+                Text("Stopped · Showing last scan").foregroundStyle(.secondary)
+            case .scanning(let progress):
+                Text(progress).foregroundStyle(.secondary).monospacedDigit()
+            case .idle where !inventory.incomplete.isEmpty:
+                Button {
+                    model.screen = .limits
+                } label: {
+                    Label("Partial scan", systemImage: "exclamationmark.triangle")
+                }
+                .foregroundStyle(.orange).buttonStyle(.plain)
+            case .idle:
+                Text("Scanned \(inventory.date.formatted(date: .omitted, time: .shortened))")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 11)).padding(.horizontal, 20).padding(.vertical, compact ? 7 : 11)
     }
 }
 
@@ -156,8 +183,22 @@ struct StorageSummary: View {
     var freeBytes: Int64? = nil
     var partial = false
     var change: Int64? = nil
+    var comparisonDate: Date? = nil
+    var categoryChanges: [Int64]? = nil
+    var compact = false
 
     var body: some View {
+        let chart = StorageChart(labels: ["Caches", "Logs & chats", "View only"],
+                                 sizes: [usage.caches.bytes, usage.history.bytes, usage.other.bytes], changes: categoryChanges)
+        if compact {
+            let note = partial ? "Measured so far" : freeBytes.map { sizeText($0) + " free" } ?? fileCount(usage.total.count)
+            CompactSummary(total: usage.total.bytes, note: note, chart: chart)
+        } else {
+            details(chart)
+        }
+    }
+
+    private func details(_ chart: StorageChart) -> some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -175,22 +216,46 @@ struct StorageSummary: View {
                             .foregroundStyle(freeBytes < 5_000_000_000 ? Color.orange : .secondary)
                             .help("Available on the home volume at scan time")
                     }
-                    if let change, abs(change) >= 1_000_000 {
+                    if let change, let comparisonDate {
+                        Text(change == 0 ? "No net change" : signedSize(change))
+                            .font(.system(size: 13, weight: .medium)).monospacedDigit()
+                        Text("Since \(comparisonDate.formatted(.dateTime.month(.abbreviated).day().hour().minute()))")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    } else if let change, abs(change) >= 1_000_000 {
                         Text("\(change < 0 ? "−" : "+")\(sizeText(abs(change))) since last scan")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
             }
 
-            StorageChart(labels: ["Caches", "Logs & chats", "View only"],
-                         sizes: [usage.caches.bytes, usage.history.bytes, usage.other.bytes])
+            chart
         }
+    }
+}
+
+struct CompactSummary: View {
+    let total: Int64
+    let note: String
+    let chart: StorageChart
+
+    var body: some View {
+        DisclosureGroup {
+            VStack(spacing: 10) { chart }.padding(.vertical, 8)
+        } label: {
+            HStack {
+                Text(sizeText(total)).font(.system(size: 19, weight: .semibold, design: .rounded))
+                Spacer()
+                Text(note).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+        }
+        .help("Show the storage breakdown")
     }
 }
 
 struct StorageChart: View {
     let labels: [String]
     let sizes: [Int64]
+    var changes: [Int64]? = nil
     private let colors = [Theme.cache, Theme.history, Theme.other]
 
     var body: some View {
@@ -212,6 +277,11 @@ struct StorageChart: View {
                         Text(labels[i]).font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     Text(sizeText(sizes[i])).font(.system(size: 13, weight: .semibold)).padding(.leading, 12)
+                    if let changes {
+                        Text(changes[i] == 0 ? "No change" : signedSize(changes[i]))
+                            .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                            .padding(.leading, 12)
+                    }
                 }.accessibilityElement(children: .combine)
             }
         }

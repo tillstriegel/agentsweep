@@ -3,22 +3,27 @@ import SwiftUI
 struct AgentDetails: View {
     let model: SweepModel
     let entry: AgentUsage
+    let fromActivity: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(entry.agent.rawValue) { model.screen = .overview } trailing: {
+            PageHeader(entry.agent.rawValue) { model.screen = fromActivity ? .activity : .overview } trailing: {
                 AgentIcon(agent: entry.agent, size: 25)
             }
-            StorageSummary(usage: entry.usage, partial: model.measuringOther)
-                .padding(.horizontal, 19).padding(.vertical, 15)
-            Hairline()
-            HStack {
-                SectionLabel("Folders and files")
-                Spacer()
-                Text("Show in Finder").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 19).padding(.vertical, 11)
             ScrollView {
+                let before = fromActivity && model.activityMatchesScan ? model.activityBaseline : nil
+                StorageSummary(usage: entry.usage, partial: model.measuringOther,
+                               change: before.map { entry.usage.total.bytes - $0.bytes(for: entry.agent) },
+                               comparisonDate: before?.date,
+                               categoryChanges: before.flatMap { model.history.days.last?.changes(for: entry.agent, since: $0) })
+                    .padding(.horizontal, 19).padding(.vertical, 15)
+                Hairline()
+                HStack {
+                    SectionLabel("Folders and files")
+                    Spacer()
+                    Text("Show in Finder").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 19).padding(.vertical, 11)
                 LazyVStack(spacing: 0) {
                     ForEach(entry.locations) { location in
                         LocationRow(model: model, location: location)
@@ -44,7 +49,7 @@ struct AgentDetails: View {
                                   detail: space.count > 0 ? sizeText(space.bytes) : nil) {
                         model.beginReview(agent: entry.agent)
                     }
-                    .disabled(model.scanFailed)
+                    .disabled(model.scan == .failed)
                 } else {
                     Label("The agent review keeps these files in place.", systemImage: "lock")
                         .hint()
@@ -120,10 +125,17 @@ struct LimitsView: View {
 
 struct SettingsView: View {
     @Bindable var model: SweepModel
+    let fromDevelopment: Bool
+
+    static var versionLabel: String {
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        else { return "AgentSweep" }
+        return "AgentSweep " + version
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader("Settings", back: { model.screen = .overview })
+            PageHeader("Settings", back: { model.screen = fromDevelopment ? .development : .overview })
             ScrollView {
                 VStack(alignment: .leading, spacing: 17) {
                     VStack(alignment: .leading, spacing: 13) {
@@ -165,9 +177,13 @@ struct SettingsView: View {
             }
             Hairline()
             HStack {
-                Text("AgentSweep 1.1").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(Self.versionLabel).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                if let check = model.checkForUpdates {
+                    Button("Check for Updates…", action: check).fixedSize()
+                }
                 Spacer()
-                Button("Quit AgentSweep") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
+                Button("Quit") { NSApplication.shared.terminate(nil) }
+                    .accessibilityLabel("Quit AgentSweep").keyboardShortcut("q")
             }
             .padding(16)
         }

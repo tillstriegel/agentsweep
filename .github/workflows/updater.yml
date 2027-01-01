@@ -11,6 +11,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Test scan boundaries, review and simulated cleanup
+        run: |
+          swiftc --version
+          xcrun --show-sdk-path
+          ./build.sh test
+      - name: Check Python bytecode with the installed Apple compiler
+        run: ./build.sh compiler-test
       - name: Build signed development bundle
         run: ./build.sh release dist
       - name: Check packaged updater and signatures

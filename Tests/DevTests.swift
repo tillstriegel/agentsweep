@@ -20,7 +20,7 @@ private struct Fixture {
 
     func disk() throws -> DeveloperDisk { try DeveloperDisk(home: home) }
     func inventory(_ roots: [String] = []) throws -> DevInventory {
-        try DevScanner(disk: disk()).scan(extraRoots: roots, at: now)
+        try DevScanner(disk: DeveloperDisk(home: home, roots: DevRoots(added: roots))).scan(at: now)
     }
 
     func verifier() throws -> DevVerifier {
@@ -43,14 +43,18 @@ struct DevTests {
         } catch { fatalError("Line \(line) • \(error)") }
     }
 
-    static func main() throws {
+    static func main() async throws {
         try discovery()
+        try skippedFolders()
+        try partialScans()
+        recoveryPaths()
+        comparisonLimit()
         try projects()
         try changed()
         try git()
         try caches()
         try localInstall()
-        try generatedPacks()
+        try await Task { try generatedPacks() }.value
         try docker()
         print("PASS  Development checks. No system cleanup adapters were linked.")
     }
@@ -73,6 +77,24 @@ struct DevTests {
         try f.put("Development/main/__pycache__/orphan.cpython-313.pyc")
         try f.put("Development/main/.git/nested/dist/file")
         try f.put("Development/main/Photos.app/dist/foreign")
+        let protectedParents = ["sessions", "CHATS", "Logs", "BACKUPS", "library", "Editor.APP", "Sample.xcarchive",
+                                "tool.framework", "env", "VirtualEnv", "Pods", "Vendor", "__pycache__"]
+        for folder in protectedParents {
+            let extra = "More/" + folder
+            let path = "/demo/dist"
+            if folder != "__pycache__" { try f.put("Development/" + folder + path + "/file") }
+            try f.put(extra + path + "/file")
+            check(!DevRoots.validExtraRoot(extra + "/demo"), "Protected parent in a custom root: \(extra)")
+            check(!DevRoots(added: [extra]).permitted(extra + path, kind: .dist), "Reject saved roots under \(folder)")
+            check(!DevRoots().permitted("Development/" + folder + path, kind: .dist),
+                  "Reject nested output under \(folder)")
+        }
+        try f.put(".hermes/environments/Backups/pyvenv.cfg")
+        check(!DevRoots().permitted(".hermes/environments/Backups", kind: .environment),
+              "An environment home must still respect protected folders")
+        check(DevRoots.validExtraRoot("More/BackupsApp") &&
+              DevRoots().permitted("Development/catalogs/dist", kind: .dist),
+              "Compare complete paths, not parts of a project name")
         try f.put("Development/main/.env")
         try f.put("Elsewhere/root/dist/file")
         try f.link("Development/aliased", f.home + "/Elsewhere")
@@ -88,7 +110,8 @@ struct DevTests {
         try f.put("Library/Developer/Xcode/DerivedData/project/Build/Products/sample")
         try f.put("Development/gradle/build.gradle")
         try f.put("Development/gradle/build/output")
-        let scan = try f.inventory(["Development/main"])
+        let scan = try f.inventory(["Development/main"] + protectedParents.map { "More/" + $0 + "/demo" })
+        check(!scan.items.contains { $0.path.hasPrefix("More/") }, "Skip saved roots inside protected folders")
         check(scan.incomplete == 0, "Complete synthetic inventory")
         check(scan.items.count == 21, "Project and tool roots deduplicated \(scan.items.count)")
         check(Set(scan.items.map(\.kind)) == Set(DevKind.allCases.filter { $0 != .docker }), "Find all local types")
@@ -114,6 +137,111 @@ struct DevTests {
         try f.put(folder + "/node_modules/left/package.json", #"{"name":"left","version":"1.0.0"}"#)
         try f.put(folder + "/node_modules/left/index.js", "export const test = true")
         try f.link(folder + "/node_modules/.bin/left", "../left/index.js")
+    }
+
+    private static func skippedFolders() throws {
+        let f = Fixture()
+        let project = "Development/Private"
+        let copy = "Code/Rebuild"
+        let sibling = project + "Tools"
+        for folder in [project, copy, sibling, "Elsewhere/Client", "Elsewhere/Public"] { try node(f, folder) }
+        try f.put(".cache/pip/separate/files/wheel")
+        let target = project + "/node_modules"
+        let reference = copy + "/node_modules"
+        let scanned = try f.inventory().items
+        let original = scanned.first { $0.path == target }!
+        let verified = try f.verifier().verify(original, reference: reference)
+
+        let roots = DevRoots(added: ["Elsewhere", "Elsewhere/Client", project],
+                             skipped: ["development/PRIVATE", "Elsewhere/Client", ".cache/pip/separate"])
+        let disk = try DeveloperDisk(home: f.home, roots: roots)
+        let report = try DevScanner(disk: disk).scan(at: f.now)
+        check(Set(report.items.map(\.path)) == [reference, sibling + "/node_modules", "Elsewhere/Public/node_modules"],
+              "Skip nested roots and containing stores, keep siblings with the same prefix")
+        check(report.incomplete == 0, "A skipped project is not a scan error")
+        check(disk.metadata(project + "/package.json") == nil, "No metadata inside a skipped project")
+        blocked { _ = try disk.read(project + "/package.json") }
+        blocked { try disk.walk(".cache/pip") { _, _ in fatalError("Overlapping store read") } }
+        let restricted = DevVerifier(disk: disk, retention: Retention(), now: f.now, inactive: { _ in })
+        blocked { _ = try restricted.verify(original, reference: reference) }
+        let otherSide = scanned.first { $0.path == reference }!
+        blocked { _ = try restricted.verify(otherSide, reference: target) }
+        let stale = DevCleanup.execute(verified, acknowledged: true, verifier: restricted,
+                                       trash: { _ in fatalError() }, native: { _ in fatalError() })
+        check(stale.block == .notVerified, "A changed folder list invalidates earlier consent")
+        let inside = DevRoots(skipped: [target + "/left"])
+        check(!inside.permitted(target, kind: .node), "An excluded package protects the whole directory")
+        let nested = try DeveloperDisk(home: f.home, roots: inside)
+        let itemPaths = try DevScanner(disk: nested).scan(at: f.now).items.map(\.path)
+        check(!itemPaths.contains(target) && itemPaths.contains(reference), "Do not measure around a skipped folder")
+        print("PASS  Skipped folders stay out of scans, source reads, recovery copies and earlier cleanup plans")
+    }
+
+    private static func partialScans() throws {
+        let f = Fixture()
+        try f.put("Scratch/notes")
+        let disk = try DeveloperDisk(home: f.home, roots: DevRoots(added: ["Client", "Private"], skipped: ["Private"]))
+        let scanner = DevScanner(disk: disk)
+        let missing = try scanner.scan()
+        check(missing.items.isEmpty && missing.incomplete == 1, "Distinguish a missing added project from an empty scan")
+        check(missing.issues == [DevScanIssue(path: "Client", reason: .addedFolder)], "Ignore missing defaults and skipped projects")
+
+        try node(f, "Client")
+        let restored = try scanner.scan()
+        check(restored.issues.isEmpty && restored.incomplete == 0 && restored.items.count == 1, "A new scan replaces old issues")
+        let deep = "Development" + String(repeating: "/level", count: 17)
+        try node(f, deep)
+        let limited = try scanner.scan()
+        check(limited.items.count == 1 && limited.issues == [DevScanIssue(path: deep, reason: .depth)],
+              "Describe the search limit and keep measured results available")
+        let capped = try f.inventory((0..<30).map { "Missing\($0)" })
+        check(capped.incomplete == 31 && capped.issues.count == 20, "Count all issues and keep a bounded sample")
+        print("PASS  Missing projects, depth limits, issue cap and recovery after a fresh scan")
+    }
+
+    private static func recoveryPaths() {
+        func plan(_ path: String, keep reference: String) -> DevPlan {
+            let space = Space(bytes: 4096, count: 1)
+            let item = DevArtifact(path: path, kind: .dist, space: space, latest: .distantPast,
+                                   device: 1, inode: 1, blocked: nil)
+            let proof = Rebuild(reference: reference, instruction: "sample", stamp: Data(), space: space)
+            return DevPlan(item: item, retention: Retention(), roots: DevRoots(), reference: reference, proof: .folder(proof))
+        }
+        func allowed(_ plans: [DevPlan]) -> Bool {
+            DevBatchReview.canConfirm(plans, retention: Retention(), roots: DevRoots())
+        }
+        let first = plan("Development/site/dist", keep: "Code/copy/dist")
+        var review = DevBatchReview()
+        review.include(first)
+        for path in ["Code/copy", "code/COPY/dist", "Code/copy/dist/assets",
+                     "Development/site", "development/site/DIST", "Development/site/dist/assets"] {
+            let other = plan(path, keep: "Independent/demo/dist")
+            check(review.isRecovery(other.item) == path.lowercased().hasPrefix("code/"), "Show a recovery notice for \(path)")
+            check(!allowed([first, other]) && !allowed([other, first]), "Conflicting paths in either order: \(path)")
+        }
+        check(!allowed([plan("Code/site/dist", keep: "Code/site")]) &&
+              !allowed([plan("Code/site", keep: "Code/site/dist")]), "Reject nested self-references")
+        check(allowed([first, plan("Code/copy/dist-tools", keep: "Code/copy/dist")]),
+              "Two projects can keep the same copy without a prefix collision")
+        print("PASS  Recovery folders, ancestors and descendants remain protected in any order")
+    }
+
+    private static func comparisonLimit() {
+        func candidate(_ id: Int, kind: DevKind = .node, count: Int = 24) -> DevArtifact {
+            DevArtifact(path: "Development/project-\(id)/node_modules", kind: kind, space: Space(bytes: 2048, count: count),
+                        latest: .distantPast, device: 1, inode: ino_t(id), blocked: nil)
+        }
+        let folders = (1...30).map { candidate($0) }
+        let extras = [candidate(51, kind: .dist), candidate(52, count: 1000)]
+        var visits = 0
+        let matches = DevVerifier.peers(for: folders[0], in: extras + folders) { item in
+            visits += 1
+            return item.inode > 3
+        }
+        check(matches == Array(folders[3..<15]) && visits == 14, "Limit the search to 12 usable copies in inventory order")
+        let copy = candidate(3, kind: .pip, count: 100)
+        check(DevVerifier.peers(for: candidate(1, kind: .pip), in: [copy]) == [copy],
+              "Archive stores of different sizes can still share packages")
     }
 
     private static func projects() throws {
@@ -151,20 +279,31 @@ struct DevTests {
             let plan = try verifier.verify(item, reference: other)
             if item.needsCopy { check(try verifier.findMatch(item, in: scan.items) == plan, "Auto-detect duplicate projects") }
             check(plan.space == item.space && !plan.irreversible, "Folder proof and exact amount")
+            check(plan.selectingFiles([item.path]) == nil, "A whole folder must never turn into a file selection")
             var calls: [String] = []
             let outcome = DevCleanup.execute(plan, acknowledged: true, verifier: verifier, trash: { calls.append($0) },
                                              native: { _ in fatalError("Unexpected native action") })
-            check(calls == [item.path] && outcome.moved == plan.space, "Move only exact verified folder")
+            check(calls == [item.path] && outcome.files.moved == plan.space, "Move only exact verified folder")
             blocked(.sameTree) { _ = try verifier.verify(item, reference: item.path) }
         }
         let item = projects.first { $0.kind == .node }!
         let plan = try verifier.findMatch(item, in: scan.items)
+        let failed = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
+                                        trash: { _ in throw TestError.expected }, native: { _ in fatalError() })
+        check(failed.files.failures == plan.space.count && failed.files.processed > 1 && failed.files.moved.count == 0,
+              "A failed folder move accounts for every selected file")
         let pair = scan.items.filter { $0.kind == .node }
         let batch = verifier.review(pair, in: scan.items)
         check(batch.checked == 2 && batch.plans.count == 1 && batch.kept.first?.reason == ReviewBlock.recovery.message,
               "Keep one recovery folder from a matching pair")
+        let paused = verifier.review([item], in: scan.items)
+        var resumedVerifier = verifier
+        resumedVerifier.inactive = { _ in fatalError("Rechecked the first location or offered its recovery copy") }
+        let resumed = resumedVerifier.review(pair, in: scan.items, continuing: paused)
+        check(resumed.plans == [plan] && resumed.checked == 2 && resumed.kept.first?.reason == ReviewBlock.recovery.message,
+              "Resuming a review preserves the original recovery copy and skips completed checks")
         let otherSide = try verifier.findMatch(pair.first { $0 != item }!, in: scan.items)
-        check(!DevBatchReview.canConfirm([plan, otherSide], retention: Retention(), roots: []),
+        check(!DevBatchReview.canConfirm([plan, otherSide], retention: Retention(), roots: DevRoots()),
               "Never authorize both sides of a match")
         let conflict = DevCleanup.execute([plan, otherSide], acknowledged: true, verifier: verifier,
                                           trash: { _ in fatalError() }, native: { _ in fatalError() })
@@ -224,7 +363,7 @@ struct DevTests {
         try f.put("Development/demo/node_modules/left/local-new.js")
         let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier, trash: { _ in fatalError() },
                                         native: { _ in fatalError() })
-        check(result.block != nil && result.moved.count == 0, "New file after review blocks the whole folder")
+        check(result.block != nil && result.files.moved.count == 0, "New file after review blocks the whole folder")
         try f.put("Development/demo/.git", "gitdir: broken")
         blocked { _ = try verifier.verify(item, reference: ref) }
         print("PASS  Mismatched locks, extra files, unsafe links, credentials, shared data and changed folders")
@@ -282,12 +421,12 @@ struct DevTests {
         try f.put("Development/code/__pycache__/missing.cpython-39.pyc", pyc)
         try f.put("Development/code/__pycache__/demo.cpython-39.opt-1.pyc", "broken")
         try f.put("Development/code/__pycache__/demo.cpython-315.pyc", pyc)
-        let modules = FileManager.default.currentDirectoryPath + "/.build/Modules"
-        let moduleName = try FileManager.default.contentsOfDirectory(atPath: modules)
-            .first { $0.hasPrefix("SwiftOnoneSupport-") && $0.hasSuffix(".swiftmodule") }!
-        let module = try Data(contentsOf: URL(fileURLWithPath: modules + "/" + moduleName))
+        let moduleName = "CryptoKit-1234567890.swiftmodule"
+        let module = try Data(contentsOf: URL(fileURLWithPath: ".build/TestCryptoKit.swiftmodule"))
         for root in ["Library/Developer/Xcode/DerivedData/ModuleCache.noindex", "Development/swift/.build/Modules"] {
-            try f.put(root + "/SwiftOnoneSupport-1111111111.swiftmodule", module)
+            try f.put(root + "/" + moduleName, module)
+            try f.put(root + "/CryptoKit-1111111111.swiftmodule", module.prefix(16_384))
+            try f.put(root + "/CryptoKit-2222222222.swiftmodule", "---\nmodule: CryptoKit.swiftinterface\n")
             try f.put(root + "/PrivateThing-1111111111.swiftmodule", module)
             try f.put(root + "/Swift-1111111111.swiftmodule", "not a module")
             try f.put(root + "/Swift-2222222222.swiftmodule", Data([0xe2, 0x9c, 0xa8, 0x0e]) + Data(repeating: 33, count: 8192))
@@ -315,7 +454,9 @@ struct DevTests {
                 continue
             }
             let ref = item.needsCopy ? "Mirrors/" + item.path : nil
-            let plan = try verifier.verify(item, reference: ref)
+            let plan: DevPlan
+            do { plan = try verifier.verify(item, reference: ref) }
+            catch { fatalError("Expected verified \(item.kind) fixture, got \(error)") }
             if item.kind == .playwright {
                 guard case .folder = plan.proof else { fatalError("Expected complete matching browser revision") }
                 check(!plan.irreversible && plan.space.count == 2, "Browser revision only")
@@ -329,11 +470,14 @@ struct DevTests {
                 var paths: [String] = []
                 let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier, trash: { paths.append($0) },
                                                 native: { _ in fatalError() })
-                check(paths.count == 1 && paths.first!.hasPrefix(item.path + "/") && result.moved == plan.space,
+                check(paths.count == 1 && paths.first!.hasPrefix(item.path + "/") && result.files.moved == plan.space,
                       "No whole-store cleanup")
+                if item.kind == .xcode || item.kind == .swift {
+                    check(paths[0].hasSuffix("/" + moduleName), "Only the full SDK module can qualify")
+                }
                 let failed = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
                                                 trash: { _ in throw TestError.expected }, native: { _ in fatalError() })
-                check(failed.errors == 1 && failed.moved.count == 0, "No fallback after failed move")
+                check(failed.files.failures == 1 && failed.files.moved.count == 0, "No fallback after failed move")
             }
         }
         print("PASS  Bytecode sources, SDK modules, archive matches and restricted native managers")
@@ -372,7 +516,7 @@ struct DevTests {
         var calls: [String] = []
         let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
                                         trash: { calls.append($0) }, native: { _ in fatalError() })
-        check(calls == [modules] && result.moved == item.space, "Only the verified install is eligible")
+        check(calls == [modules] && result.files.moved == item.space, "Only the verified install is eligible")
         var busy = verifier
         busy.inactive = { _ in throw ReviewBlock.inUse }
         blocked(.inUse) { _ = try busy.verify(item) }
@@ -380,12 +524,12 @@ struct DevTests {
         let cacheItem = inventory.items.first { $0.kind == .npm }!
         try f.put("Mirrors/" + cache, archive)
         let archivePlan = try verifier.verify(cacheItem, reference: "Mirrors/" + cacheItem.path)
-        check(!DevBatchReview.canConfirm([plan, archivePlan], retention: Retention(), roots: []),
+        check(!DevBatchReview.canConfirm([plan, archivePlan], retention: Retention(), roots: DevRoots()),
               "Keep the archives needed for recovery")
         try f.put(modules + "/left/notes.txt", "local edits")
         let changed = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
                                          trash: { _ in fatalError() }, native: { _ in fatalError() })
-        check(changed.block != nil && changed.moved.count == 0, "A late modification blocks the whole installation")
+        check(changed.block != nil && changed.files.moved.count == 0, "A late modification blocks the whole installation")
         let changedArchive = Fixture()
         try install(changedArchive)
         try changedArchive.put(cache, archive)
@@ -396,7 +540,7 @@ struct DevTests {
                                          toPath: changedArchive.home + "/shared-archive")
         let unavailable = DevCleanup.execute(approved, acknowledged: true, verifier: checkArchive,
                                              trash: { _ in fatalError() }, native: { _ in fatalError() })
-        check(unavailable.block != nil && unavailable.moved.count == 0, "Revalidate the cache at execution")
+        check(unavailable.block != nil && unavailable.files.moved.count == 0, "Revalidate the cache at execution")
         for variant in ["edited", "extra", "extra directory", "link", "bad archive"] {
             let bad = Fixture()
             try install(bad, script: variant == "edited" ? "export const test = edit" : "export const test = true",
@@ -444,24 +588,55 @@ struct DevTests {
         check(review.checked == 4 && review.plans.count == 2 && review.space.count == 3, "Only three generated packs")
         check(updates.contains(1), "Expose verified results during review")
         check(Set(review.kept.map(\.item.kind)) == [.dist, .uv], "Do not bundle unknown outputs or native cleanup")
-        check(DevBatchReview.canConfirm(review.plans, retention: Retention(), roots: []), "Accept mixed checks")
-        check(!DevBatchReview.canConfirm(review.plans, retention: Retention(days: 14), roots: []), "Recheck the age limit")
-        check(!DevBatchReview.canConfirm(review.plans, retention: Retention(), roots: ["Extras"]), "Recheck scan folders")
-        check(!DevBatchReview.canConfirm(review.plans + review.plans, retention: Retention(), roots: []), "No duplicates")
+        let started = verifier.review(inventory.items.filter { $0.kind != .node }, in: inventory.items)
+        let continued = verifier.review(inventory.items, in: inventory.items, continuing: started)
+        check(continued.checked == review.checked && continued.plans == review.plans && continued.space == review.space,
+              "Continue pending checks without duplicating verified or kept locations")
+        check(DevBatchReview.canConfirm(review.plans, retention: Retention(), roots: DevRoots()), "Accept mixed checks")
+        check(!DevBatchReview.canConfirm(review.plans, retention: Retention(days: 14), roots: DevRoots()), "Recheck the age limit")
+        check(!DevBatchReview.canConfirm(review.plans, retention: Retention(), roots: DevRoots(added: ["Extras"])), "Recheck scan folders")
+        check(!DevBatchReview.canConfirm(review.plans + review.plans, retention: Retention(), roots: DevRoots()), "No duplicates")
         let plan = review.plans.first { $0.item.kind == .next }!
         var calls: [String] = []
         let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
                                         trash: { calls.append($0) }, native: { _ in fatalError() })
-        check(result.moved == plan.space && calls == [webpack + "/0.pack", webpack + "/index.pack.gz"],
+        check(result.files.moved == plan.space && calls == [webpack + "/0.pack", webpack + "/index.pack.gz"],
               "Keep fetch data, invalid packs and unknown files")
+        check(plan.selectingFiles([]) == nil && plan.selectingFiles([calls[0], webpack + "/1.pack"]) == nil,
+              "Reject empty selections and unverified paths")
+        guard case .files(let packs) = plan.proof else { fatalError("Expected verified cache files") }
+        let repeated = DevPlan(item: plan.item, retention: plan.retention, roots: plan.roots, reference: plan.reference,
+                               proof: .files([packs[0], packs[0]]))
+        check(repeated.selectingFiles([calls[0]]) == nil && repeated.selectingFiles(Set(calls)) == nil,
+              "A duplicate path cannot stand in for an unverified file even if the counts match")
+        let selection = plan.selectingFiles([calls[1]])!
+        check(selection.selectingFiles(Set(calls)) == plan, "Editing a selection preserves the complete proof")
+        var partialMoves: [String] = []
+        let partial = DevCleanup.execute(selection, acknowledged: true, verifier: verifier,
+                                         trash: { partialMoves.append($0) }, native: { _ in fatalError() })
+        check(partial.files.moved == selection.space && selection.space.count == 1 && partialMoves == [calls[1]],
+              "Move only the selected pack and report only its size")
+        let narrowed = review.plans.map { $0 == plan ? selection : $0 }
+        partialMoves = []
+        let combined = DevCleanup.execute(narrowed, acknowledged: true, verifier: verifier,
+                                          trash: { partialMoves.append($0) }, native: { _ in fatalError() })
+        check(combined.files.moved.count == 2 && !partialMoves.contains(calls[0]) && partialMoves.contains(calls[1]),
+              "Batch confirmation preserves a file selection")
+        let copied = plan.selectingFiles([calls[0]])!
+        check(!DevBatchReview.canConfirm([selection, copied], retention: Retention(), roots: DevRoots()),
+              "A location cannot appear twice, even with separate file selections")
         let denied = DevCleanup.execute(review.plans, acknowledged: false, verifier: verifier,
                                         trash: { _ in fatalError() }, native: { _ in fatalError() })
         check(denied.block == .notVerified, "No batch actions without explicit acknowledgment")
         let all = DevCleanup.execute(review.plans, acknowledged: true, verifier: verifier,
                                      trash: { _ in }, native: { _ in fatalError() })
-        check(all.moved == review.space && all.errors == 0, "Combine verified actions across multiple types")
+        check(all.files.moved == review.space && all.files.processed == review.space.count, "Combine verified actions across multiple types")
         let recent = DevVerifier(disk: try f.disk(), retention: Retention(), now: Date())
         check(recent.review(inventory.items, in: inventory.items).plans.isEmpty, "Do not offer recent packs")
+        let stopped = DevCleanup.execute(review.plans, acknowledged: true, verifier: verifier,
+                                         trash: { _ in withUnsafeCurrentTask { $0?.cancel() } }, native: { _ in fatalError() })
+        check(stopped.block == .cancelled && stopped.files.moved.count == 1 && stopped.files.stopped == 2,
+              "A cancelled batch must distinguish moved files from unchecked files")
         print("PASS  Mixed review, visible results, exact selections, kept locations and isolated webpack packs")
     }
 
@@ -494,7 +669,7 @@ struct DevTests {
         var verifier = try f.verifier()
         verifier.docker = { args in check(args == filters, "Preview exact filter"); return [record] }
         let plan = try verifier.verify(record.artifact)
-        check(!DevBatchReview.canConfirm([plan], retention: retention, roots: []), "No irreversible batch operation")
+        check(!DevBatchReview.canConfirm([plan], retention: retention, roots: DevRoots()), "No irreversible batch operation")
         var calls = 0
         let result = DevCleanup.execute(plan, acknowledged: true, verifier: verifier,
                                         trash: { _ in fatalError() }, native: { _ in calls += 1 })

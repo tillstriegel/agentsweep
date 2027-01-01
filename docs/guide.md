@@ -6,9 +6,9 @@ Open AgentSweep on macOS 14 or later. It checks known agent folders at launch an
 
 Click the broom icon to open the panel. If the menu bar has no room for the icon, open the app again in Finder. The panel can also appear in the upper-right corner of the screen.
 
-- **Storage activity** compares the last two complete scans and shows up to 30 days of size totals by source.
-- **Scan now** refreshes the inventory. You can start reviewing older files while AgentSweep measures larger folders.
-- **Settings** lets you change the scan interval, the minimum cache age and the size shown in the menu bar. You can also quit the app here.
+- **Storage activity** compares the last two complete scans or up to 30 days of daily totals. Select a current source to see which folders use space. When both readings have a breakdown, the changes under **Caches**, **Logs & chats** and **View only** show what grew. Older releases saved only the combined size for each source.
+- **Scan now** (⌘R) refreshes the inventory. You can start reviewing older files while AgentSweep measures larger folders. Use **Stop agent scan** (⌘.) from Agents or Storage activity to keep the previous results. Stopped scans never enter the activity chart.
+- **Settings** lets you change the scan interval, the minimum cache age and the size shown in the menu bar. Check the installed version at the bottom. Choose **Check for Updates…** here or right-click the broom in the menu bar.
 - Select a source to inspect its folders. The folder buttons reveal items in Finder.
 
 <p align="center">
@@ -24,7 +24,7 @@ _Sample data. The activity chart tracks agent storage. The file selection shows 
 1. Close the agents that use the files you want to move.
 2. Select **Review cleanup** for all sources or open one source and select **Review**. The default selection contains recognized cache files older than seven days.
 3. Select a row to inspect files, filter paths or change individual selections. Each file shows its modification time and size on disk.
-4. To review old logs or transcripts, turn on **Include logs & chats**. This only unlocks the choices. Select the groups or files yourself. Logs and chats must be older than 30 days or the selected age, whichever is longer.
+4. To review old logs or transcripts, turn on **Include logs & chats**. This only unlocks the choices. Select the groups or files yourself. Logs and chats must be older than 30 days or the selected age, whichever is longer. Choose **Lock history** to clear just the logs and chats from your selection.
 5. Select **Continue** to check the totals. A selection that includes logs or chats needs a separate acknowledgment. Select **Move to Trash** to confirm.
 
 Closing a review or changing its age locks history again. Changing the age does not add new selections. If you stop a cleanup, files already moved remain in Trash.
@@ -35,12 +35,31 @@ Closing a review or changing its age locks history again. Changing the age does 
 
 1. Open **Development**. The first scan checks [common project and tool folders](../Sources/Development/Development.swift) in your home folder. You can close the panel during measurement. Select **Scan folders** to add a local project directory or enable **Repeat with agent scans**. Removing a location from the list only changes the scan settings.
 2. Select **Review cleanup** at the bottom to check all types. If the scan is still running, choose **Review cleanup after scan**. To limit the review, open one type and filter by project or path. The dashboard measures all files, including protected files. Some locations appear in both tabs.
-3. Select verified locations as results appear. **Select all** includes only the results already verified. Opening details or choosing **Continue** stops the remaining checks. Closing the panel clears the selection. A read-only check can finish in the background.
-4. Open a row to inspect the exact files or whole folder and its recovery instructions. Choose **Add to selection** to include it. For example, **Bytecode only** leaves the virtual environment and its source files in place.
+3. Inspect and select verified locations as results appear. **Select all** includes only the results already verified. Choose **Pause** or **Continue** to pause the remaining checks. On the review screen, **Resume checks** keeps your choices and checks the remaining locations. Closing the panel clears your selection. A read-only check can finish in the background.
+4. Open a row to inspect a whole folder or choose individual files. For a folder, use **Add to selection**. For files, filter by name or path, check the files you want, then choose **Apply selection**. **Select shown** changes only the visible results. The back arrow discards unsaved choices.
 5. Open **Kept on disk** for the reasons other locations did not qualify. If no items qualify, the reasons appear automatically. You can change the minimum age and choose **Check again**, or choose **Review all types** from an empty category.
-6. Close the affected tools. Choose **Continue**, check the paths and amount, acknowledge the selection and select **Move to Trash**. AgentSweep repeats the checks and skips changed items. **Stop cleanup** leaves anything already moved in Trash.
+6. Close the affected tools. Choose **Continue** and check the paths and amount. **Cancel** clears your approval and lets you edit the selection. To proceed, acknowledge the selection and select **Move to Trash**. AgentSweep repeats the checks and skips changed items. **Stop cleanup** leaves anything already moved in Trash.
+7. Check the result for moved, changed, failed and unchecked files. **Show Trash** opens Finder so you can move files back. Choose **Done** to return without another Development scan, or **Scan again** for new measurements.
+
+If a protected folder has no matching copy, choose **Review all types** to check other locations. If you opened the folder from an existing review, **Back to review** keeps your choices. A recovery copy stays protected during that review.
 
 Some folders still require a matching local copy. AgentSweep checks up to 12 possible matches per location. You can also open a location and select **Choose a separate rebuild…**. Choose the corresponding output directory from an independent clean build, such as a second project's `node_modules`. Keep that copy until you have checked your rebuilt project.
+
+**Select files only** leaves whole folders out of the selection. It keeps any file selections you narrowed and adds the other verified files. **Select all** includes whole folders and all verified files. The panel shows how many whole folders are selected before you confirm. When you select part of a location, open **Selected files** at confirmation to check the exact paths.
+
+When checking one location on its own, use **Choose from** to pick files, then **Review selected files** to confirm the amount. AgentSweep checks the original evidence for the entire location again. If it has changed, the app skips the location.
+
+### Partial development scans
+
+Select **Partial scan** to see which folders AgentSweep could not check. If nothing was found, choose **Review partial scan**. The list shows up to 20 paths and explains the issue for each. The app keeps this list in memory. Measured items remain available for review.
+
+If a project moved, use **Scan folders** to remove the old entry and add its new location. If access changed, restore it and choose **Scan again**. A failed scan clears old results.
+
+### Skip a project or cache
+
+Open **Development → Scan folders → Skip folder…** and choose a local folder under your home folder. AgentSweep saves the path on your Mac. Go back to scan with the new list. The folder and its contents cannot qualify for Development cleanup or serve as a recovery copy. If you skip a folder inside a dependency tree or shared cache, AgentSweep skips that entire tree or cache.
+
+Use the return arrow next to an entry to include it again. Adding and removing entries changes only the Development scan settings. The Agents tab still measures its own known paths.
 
 ### What qualifies
 
@@ -50,7 +69,7 @@ Some folders still require a matching local copy. AgentSweep checks up to 12 pos
 | Python environments | Reproducible bytecode in `site-packages` can qualify on its own. Moving the whole environment requires an executable interpreter, pinned requirements or a supported lockfile, and matching installed files from a separate build. |
 | webpack caches | Older packs in known Next.js and Node cache locations with a recognized format, build command, source files and lockfile. Fetch responses and other application data stay in place. |
 | Next.js, dist, Rust, Swift and Gradle builds | Whole build folders require a recognized build recipe, matching source files and manifests, and an independent matching output tree. |
-| Python bytecode | Timestamp-based CPython 3.9 through 3.14 files with matching source metadata. An installed interpreter must reproduce the bytecode in memory. The isolated compiler cannot write files or use the network. It never runs project code or loads the cached code. See [Python bytecode formats](https://peps.python.org/pep-0552/). |
+| Python bytecode | CPython 3.9 through 3.14 files with a matching source timestamp and size or a matching [source hash](https://peps.python.org/pep-0552/). AgentSweep verifies the hash even for caches marked unchecked. An installed interpreter must also reproduce the bytecode in memory. The isolated compiler cannot write files or use the network. It never runs project code or loads the cached code. |
 | Xcode DerivedData and Swift module caches | Older compiler files in known module cache paths with a recognized format and corresponding installed Apple SDK input. Archives, source checkouts and other DerivedData stay protected. |
 | npm, pip, Cargo and Gradle caches | Supported download or build entries with matching content in another local cache. npm content must also match its SHA-512 key. Cargo checkouts and indexes stay protected. |
 | Playwright | A completed, inactive browser or FFmpeg revision with a matching independent installation. Browser profiles and service data are excluded. |
@@ -64,7 +83,9 @@ Some folders still require a matching local copy. AgentSweep checks up to 12 pos
 
 ### Development limits
 
-The project search is limited to 16 directory levels. It skips unrelated hidden directories, external volumes, offline files and links to other folders. A linked or shared file can prevent verification of a whole folder. Git projects require ignored output with no tracked files. Missing tools, unsupported locks, modified dependencies, nondeterministic builds and files that cannot be read can prevent verification. The checker does not run build scripts or install packages.
+The project search is limited to 16 directory levels. It skips unrelated hidden directories, app bundles, external volumes, offline files and links to other folders. It skips folders named `sessions`, `chats`, `logs` or `backups` regardless of capitalization. These limits also apply when you add a project folder.
+
+A linked or shared file can prevent verification of a whole folder. Git projects require ignored output with no tracked files. Missing tools, unsupported locks, modified dependencies, nondeterministic builds and files that cannot be read can prevent verification. The checker does not run build scripts or install packages.
 
 A local match provides a recovery copy. AgentSweep cannot establish how that copy was made or guarantee future access to a registry. Use a trustworthy, independently built copy. The app checks the items again before acting, but another running program can still modify files. Keep the affected tools closed and verify your work before emptying Trash.
 
@@ -100,7 +121,7 @@ Use a Mac with Swift 6 and the macOS SDK. The release build downloads and verifi
 ./build.sh release
 ```
 
-- `test` uses synthetic data and fresh, small file fixtures under `.build/TestHomes`. It leaves the fixtures in place.
+- `test` uses synthetic data and compiles a sample CryptoKit module from the installed macOS SDK. It leaves the test files under `.build/TestHomes` in place.
 - `scan --verify` reports local aggregate sizes and rechecks eligible cache metadata. It prints no file names. Omit `--verify` to skip the second pass.
 - `dev-scan` measures project folders and tool caches without querying Docker. Add `--verify` to check up to ten locations per supported compiler cache type and query the local uv and pnpm store paths with writes and network access disabled. It reports aggregate results only.
 - `dev-scan --review` checks all discovered locations without moving files, pruning stores or starting Docker. It reports timings, verified amounts and reasons for exclusions without printing project paths.

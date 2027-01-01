@@ -14,24 +14,33 @@ struct DevBatchReview: Sendable {
 
     // Only one side of a pair may be offered. This also keeps npm's recovery
     // archives out of a batch that uses them to verify a local installation.
-    private var targets = Set<String>()
-    private var targetParents = Set<String>()
-    private var recovery = Set<String>()
+    private var targets = PathIndex()
+    private var recovery = PathIndex()
 
-    private static func parents(of path: String) -> [String] {
-        path.indices.compactMap { path[$0] == "/" ? String(path[..<$0]) : nil }
-    }
+    // Index parents on both sides. A new selection only needs to check its own
+    // path components, even when thousands of recovery copies are already in use.
+    private struct PathIndex: Sendable {
+        private(set) var paths = Set<String>()
+        private var parents = Set<String>()
 
-    private func overlapsTarget(_ path: String) -> Bool {
-        targets.contains(path) || targetParents.contains(path) || !targets.isDisjoint(with: Self.parents(of: path))
+        mutating func insert(_ path: String) {
+            guard paths.insert(path).inserted else { return }
+            for index in path.indices where path[index] == "/" { parents.insert(String(path[..<index])) }
+        }
+
+        func overlaps(_ path: String) -> Bool {
+            guard !paths.isEmpty else { return false }
+            if paths.contains(path) || parents.contains(path) { return true }
+            return path.indices.contains { path[$0] == "/" && paths.contains(String(path[..<$0])) }
+        }
     }
 
     func isRecovery(_ item: DevArtifact) -> Bool {
-        recovery.contains(item.path.lowercased())
+        recovery.overlaps(item.path.lowercased())
     }
 
     func canUseAsCopy(_ item: DevArtifact) -> Bool {
-        !targets.contains(item.path.lowercased())
+        !targets.paths.contains(item.path.lowercased())
     }
 
     mutating func keep(_ item: DevArtifact, _ reason: String) {
@@ -45,20 +54,19 @@ struct DevBatchReview: Sendable {
         if case .folder(let copy) = plan.proof, !copy.packageInputs.isEmpty {
             references += DevRoots.stores.compactMap { $0.value == .npm ? $0.key.lowercased() : nil }
         }
-        guard !overlapsTarget(path), !references.contains(where: overlapsTarget),
-              !recovery.union(references).contains(where: {
-                  DevRoots.contains($0, path) || DevRoots.contains(path, $0)
+        guard !targets.overlaps(path), !recovery.overlaps(path),
+              !references.contains(where: {
+                  targets.overlaps($0) || DevRoots.contains($0, path) || DevRoots.contains(path, $0)
               }) else {
             return keep(plan.item, ReviewBlock.recovery.message)
         }
         targets.insert(path)
-        targetParents.formUnion(Self.parents(of: path))
-        recovery.formUnion(references)
+        for reference in references { recovery.insert(reference) }
         plans.append(plan)
         space = space + plan.space
     }
 
-    static func canConfirm(_ plans: [DevPlan], retention: Retention, roots: [String]) -> Bool {
+    static func canConfirm(_ plans: [DevPlan], retention: Retention, roots: DevRoots) -> Bool {
         guard !plans.isEmpty else { return false }
         var review = Self()
         for plan in plans {
@@ -74,12 +82,19 @@ extension DevVerifier {
     // All checks are read-only. Report why a location did not qualify instead of
     // silently dropping errors. Never run package managers or Docker in a batch.
     func review(_ items: [DevArtifact], in inventory: [DevArtifact],
+                continuing previous: DevBatchReview = DevBatchReview(),
                 progress: (DevBatchReview, DevKind) -> Void = { _, _ in }) -> DevBatchReview {
-        var result = DevBatchReview()
-        let byKind = Dictionary(grouping: inventory, by: \.kind)
+        // Resume with the recovery paths as well as the visible rows. A later
+        // check must not offer a copy that an earlier result needs.
+        var result = previous
+        let finished = Set(previous.plans.map(\.item.id) + previous.kept.map(\.id))
+        // A whole folder can only match another with the same number of files.
+        // Keep the original inventory order within each bucket for the 12-copy limit.
+        let byCount = Dictionary(grouping: inventory.lazy.filter(\.canCompare), by: \.space.count)
         var pending: [DevKind: [DevArtifact]] = [:]
         for item in items {
             if Task.isCancelled { return result }
+            if finished.contains(item.id) { continue }
             if let reason = item.protection(at: now, retention: retention) {
                 result.keep(item, reason)
             } else if item.kind.isManagerStore || item.kind == .docker {
@@ -117,8 +132,10 @@ extension DevVerifier {
                         } else if result.isRecovery(sorted[index]) {
                             result.keep(sorted[index], ReviewBlock.recovery.message)
                         } else {
-                            let peers = (byKind[kind] ?? []).filter(result.canUseAsCopy)
-                            result.include(try findMatch(sorted[index], in: peers))
+                            let item = sorted[index]
+                            let candidates = item.comparesArchives ? inventory : byCount[item.space.count] ?? []
+                            let plan = try findMatch(item, in: candidates, allowing: result.canUseAsCopy)
+                            result.include(plan)
                         }
                     }
                 } catch is CancellationError { return result }
@@ -156,7 +173,7 @@ extension DevVerifier {
                     result.keep(item, ReviewBlock.noCache.message)
                     continue
                 }
-                result.include(DevPlan(item: item, retention: retention, roots: extraRoots, reference: nil,
+                result.include(DevPlan(item: item, retention: retention, roots: disk.roots, reference: nil,
                                        proof: .files(matches.sorted { $0.path < $1.path })))
             }
         } catch is CancellationError { throw CancellationError() }

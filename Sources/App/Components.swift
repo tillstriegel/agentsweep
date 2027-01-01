@@ -3,7 +3,7 @@ import SwiftUI
 enum Theme {
     static let teal = adaptive(0x087F70, 0x54D8BB)
     static let cache = adaptive(0x14A48C, 0x48CDAE)
-    static let history = adaptive(0x7670D3, 0xA29AED)
+    static let history = adaptive(0x5F56BD, 0xA29AED)
     static let other = adaptive(0xB4C0CC, 0x708092)
     static let subtle = Color.primary.opacity(0.055)
     static let surface = adaptive(0xF7F8F9, 0x252629)
@@ -38,6 +38,10 @@ func sizeText(_ bytes: Int64) -> String {
 
 func fileCount(_ count: Int) -> String {
     count == 1 ? "1 file" : "\(count.formatted()) files"
+}
+
+func signedSize(_ value: Int64) -> String {
+    (value < 0 ? "−" : "+") + sizeText(abs(value))
 }
 
 func daysText(_ days: Int) -> String { days == 1 ? "1 day" : "\(days) days" }

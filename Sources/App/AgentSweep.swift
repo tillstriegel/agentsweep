@@ -38,6 +38,10 @@ final class StatusController: NSObject, NSApplicationDelegate, NSPopoverDelegate
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if APP_UPDATES
         updates = AppUpdates()
+        model.checkForUpdates = { [weak self] in
+            self?.dismiss()
+            self?.updates?.checkForUpdates()
+        }
         #endif
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.autosaveName = "AgentSweepIndicator"
@@ -48,7 +52,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.setAccessibilityLabel("AgentSweep")
         model.updateIcon = { [weak self] in self?.updateStatus() }
-        model.development.chooseFolder = { [weak self] title in self?.chooseFolder(title) }
+        model.development.chooseFolder = { [weak self] title in try self?.chooseFolder(title) }
         updateStatus()
         popover.behavior = .transient
         popover.delegate = self
@@ -155,7 +159,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         }
     }
 
-    private func chooseFolder(_ title: String) -> URL? {
+    private func chooseFolder(_ title: String) throws -> String? {
         pickingFolder = true
         popover.behavior = .applicationDefined
         defer {
@@ -172,7 +176,8 @@ final class StatusController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         panel.allowsMultipleSelection = false
         panel.resolvesAliases = false
         panel.showsHiddenFiles = true
-        return panel.runModal() == .OK ? panel.url : nil
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return try DeveloperDisk().relative(url)
     }
 
     func windowDidResignKey(_ notification: Notification) {

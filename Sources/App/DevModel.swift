@@ -2,7 +2,7 @@ import AppKit
 import Observation
 
 enum DevPage {
-    case overview, folders, group(DevKind), detail(DevArtifact), contents, confirm, executing, result(DevOutcome)
+    case overview, folders, partial, group(DevKind), detail(DevArtifact), contents, confirm, executing, result(DevOutcome)
     case batch(DevKind?), batchConfirm(DevKind?)
 }
 
@@ -19,25 +19,29 @@ final class DevModel {
     private(set) var count = 0
     private(set) var inventory: DevInventory?
     private(set) var groups: [DevGroup] = []
-    private(set) var checking = false
+    private enum Check { case item, batch }
+    private var check: Check?
+    var checking: Bool { check != nil }
     private(set) var completed = 0
     private(set) var plan: DevPlan?
-    private(set) var batch: [DevPlan] = []
-    private(set) var kept: [DevKept] = []
+    private var results = DevBatchReview()
+    var batch: [DevPlan] { results.plans }
+    var kept: [DevKept] { results.kept }
     private(set) var checkedKind: DevKind?
-    private(set) var verifiedBytes: Int64 = 0
+    var verifiedBytes: Int64 { results.space.bytes }
     private(set) var batchCount = 0
     private(set) var actionCount = 0
     private(set) var canStopCleanup = false
     private var scope: DevKind?
+    private var reviewRetention: Retention?
     private var reviewItems: [DevArtifact] = []
-    var selected = Set<String>()
-    private(set) var roots: [String]
+    private(set) var selected: [String: DevPlan] = [:]
+    private(set) var roots: DevRoots
     var autoScan: Bool {
         didSet { defaults?.set(autoScan, forKey: "devAutoScan") }
     }
 
-    @ObservationIgnored var chooseFolder: (String) -> URL? = { _ in nil }
+    @ObservationIgnored var chooseFolder: (String) throws -> String? = { _ in nil }
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var number = 0
     @ObservationIgnored private let defaults: UserDefaults?
@@ -45,7 +49,8 @@ final class DevModel {
 
     init(defaults: UserDefaults?) {
         self.defaults = defaults
-        roots = (defaults?.stringArray(forKey: "devRoots") ?? []).filter(DevRoots.validExtraRoot)
+        roots = DevRoots(added: defaults?.stringArray(forKey: "devRoots") ?? [],
+                         skipped: defaults?.stringArray(forKey: "devSkipped") ?? [])
         autoScan = defaults?.bool(forKey: "devAutoScan") ?? false
     }
 
@@ -58,19 +63,20 @@ final class DevModel {
     }
 
     func scan() {
-        guard task == nil, !executing, plan == nil, case .overview = page else { return }
+        guard task == nil, scanStatus == nil, plan == nil, case .overview = page else { return }
         clearReview()
         lastAttempt = Date()
         count = 0
         message = nil
         scanStatus = "Checking local storage…"
         number += 1
+        #if !DEV_PREVIEW
         let current = number
         let roots = roots
         task = Task.detached(priority: .utility) { [self] in
             do {
-                let disk = try DeveloperDisk()
-                let result = try DevScanner(disk: disk).scan(extraRoots: roots, docker: {
+                let disk = try DeveloperDisk(roots: roots)
+                let result = try DevScanner(disk: disk).scan(docker: {
                     try DockerQuery(home: disk.home).records()
                 }) { label, count in
                     Task { @MainActor in
@@ -82,6 +88,7 @@ final class DevModel {
                 await finish(result, number: current)
             } catch { await finish(nil, number: current) }
         }
+        #endif
     }
 
     private func finish(_ result: DevInventory?, number: Int) {
@@ -91,6 +98,8 @@ final class DevModel {
         let pending = queuedReview
         queuedReview = nil
         guard let result else {
+            inventory = nil
+            groups = []
             message = "Could not scan this home folder. Check access and try again."
             return
         }
@@ -122,7 +131,7 @@ final class DevModel {
         let wasScanning = scanStatus != nil
         scanStatus = nil
         queuedReview = nil
-        checking = false
+        check = nil
         plan = nil
         acknowledged = false
         message = wasScanning ? "Scan stopped." : "Check stopped."
@@ -131,10 +140,12 @@ final class DevModel {
     func close() {
         switch page {
         case .executing, .result: return
-        case .batch where checking:
+        case _ where check == .batch:
             // A long read-only check can finish with the panel closed. Never keep consent.
-            selected = []
+            selected = [:]
             acknowledged = false
+            plan = nil
+            page = .batch(scope)
         default:
             if checking { stop() }
             clearReview()
@@ -144,27 +155,57 @@ final class DevModel {
         }
     }
 
-    func updateRoots(removing: String? = nil) {
-        guard task == nil, plan == nil else { return }
-        if let removing { roots.removeAll { $0 == removing } }
-        else {
-            guard let url = chooseFolder("Add a project folder") else { return }
-            guard let root = try? DeveloperDisk().relative(url), DevRoots.validExtraRoot(root) else {
-                message = "Choose a project folder under your home folder, outside Library and hidden folders."
-                return
-            }
-            guard !(DevRoots.projects + roots).contains(where: { DevRoots.contains($0, root) }) else {
-                message = "That folder is already in scope."
-                return
-            }
-            roots.append(root)
+    func updateRoots(skipping: Bool = false, removing: String? = nil) {
+        guard task == nil, scanStatus == nil, plan == nil else { return }
+        switch page {
+        case .overview, .folders: break
+        default: return
         }
-        defaults?.set(roots, forKey: "devRoots")
+        var added = roots.added
+        var skipped = roots.skipped
+        if let removing {
+            if skipping { skipped.removeAll { $0 == removing } }
+            else { added.removeAll { $0 == removing } }
+        } else {
+            let root: String
+            do {
+                guard let path = try chooseFolder(skipping ? "Skip a folder in Development" : "Add a project folder") else { return }
+                root = path
+            } catch {
+                message = ReviewBlock.notLocal.message
+                return
+            }
+            guard !roots.skips(root) else {
+                message = "This folder is already on the skip list or inside a skipped folder."
+                return
+            }
+            if skipping {
+                skipped.append(root)
+            } else {
+                guard DevRoots.validExtraRoot(root) else {
+                    message = "Choose a local project outside hidden folders, app bundles, libraries, dependencies and history."
+                    return
+                }
+                guard !roots.projectsToScan.contains(where: { DevRoots.contains($0.lowercased(), root.lowercased()) }) else {
+                    message = "That folder is already in scope."
+                    return
+                }
+                added.append(root)
+            }
+        }
+        roots = DevRoots(added: added, skipped: skipped)
+        defaults?.set(roots.added, forKey: "devRoots")
+        defaults?.set(roots.skipped, forKey: "devSkipped")
+        clearReview()
         inventory = nil
         groups = []
+        if case .overview = page { scan() }
+    }
+
+    func leaveFolders() {
         message = nil
         page = .overview
-        scan()
+        if inventory == nil { scan() }
     }
 
     func openGroup(_ kind: DevKind) {
@@ -177,47 +218,54 @@ final class DevModel {
     private func clearReview() {
         plan = nil
         message = nil
-        batch = []
-        kept = []
+        results = DevBatchReview()
+        reviewRetention = nil
         reviewItems = []
         scope = nil
         batchCount = 0
-        selected = []
+        selected = [:]
         acknowledged = false
         checkedKind = nil
-        verifiedBytes = 0
     }
 
     func openItem(_ item: DevArtifact) {
         guard !executing else { return }
-        stopBatchCheck()
+        pauseBatchCheck()
         plan = nil
         message = nil
         acknowledged = false
         page = .detail(item)
     }
 
+    func protection(_ item: DevArtifact, retention: Retention) -> String? {
+        if results.isRecovery(item) { return ReviewBlock.recovery.message }
+        return item.protection(at: Date(), retention: retention)
+    }
+
     func compare(_ item: DevArtifact, retention: Retention, pick: Bool = false) {
         guard task == nil, let inventory, case .detail(let selected) = page, selected == item,
-              item.protection(at: Date(), retention: retention) == nil else { return }
+              protection(item, retention: retention) == nil else { return }
+        #if DEV_PREVIEW
+        message = ReviewBlock.notVerified.message
+        #else
         var chosen: String?
         if pick {
-            guard let folder = chooseFolder("Choose an independent rebuild") else { return }
-            do { chosen = try DeveloperDisk().relative(folder) }
+            do { chosen = try chooseFolder("Choose an independent rebuild") }
             catch { message = ReviewBlock.notLocal.message; return }
+            guard chosen != nil else { return }
         }
         message = nil
         plan = nil
         acknowledged = false
-        checking = true
+        check = .item
         number += 1
         let current = number
         let reference = chosen
         let roots = roots
         task = Task.detached(priority: .userInitiated) { [self] in
             do {
-                let disk = try DeveloperDisk()
-                let verifier = DevVerifier(disk: disk, retention: retention, now: Date(), extraRoots: roots,
+                let disk = try DeveloperDisk(roots: roots)
+                let verifier = DevVerifier(disk: disk, retention: retention, now: Date(),
                                            docker: { try DockerQuery(home: disk.home).records(filters: $0) })
                 let verified: DevPlan
                 if let reference { verified = try verifier.verify(item, reference: reference) }
@@ -228,14 +276,20 @@ final class DevModel {
                 await finishCheck(nil, message: reason.message, number: current)
             }
         }
+        #endif
     }
 
     private func finishCheck(_ verified: DevPlan?, message: String?, number: Int) {
         guard self.number == number else { return }
         task = nil
-        checking = false
+        check = nil
         self.message = message
         plan = verified
+    }
+
+    func canResume(retention: Retention) -> Bool {
+        guard case .batch = page else { return false }
+        return !checking && completed < batchCount && reviewRetention == retention
     }
 
     func beginReview(retention: Retention, visible: [DevArtifact]? = nil, allTypes: Bool = false) {
@@ -244,6 +298,10 @@ final class DevModel {
         let kind: DevKind?
         switch page {
         case .overview:
+            items = inventory.items
+            kind = nil
+        case .detail:
+            guard allTypes, batchCount == 0, plan == nil else { return }
             items = inventory.items
             kind = nil
         case .group(let group):
@@ -255,31 +313,33 @@ final class DevModel {
         default: return
         }
         guard !items.isEmpty else { return }
-        clearReview()
-        scope = kind
-        reviewItems = items
+        if allTypes || !canResume(retention: retention) {
+            clearReview()
+            scope = kind
+            reviewItems = items
+            reviewRetention = retention
+            completed = 0
+            batchCount = items.count
+        }
         page = .batch(kind)
-        checking = true
-        completed = 0
-        batchCount = items.count
+        check = .batch
+        acknowledged = false
         number += 1
         let current = number
         #if DEV_PREVIEW
-        if let sampleReview {
-            finishBatch(sampleReview, number: current)
-            return
-        }
-        #endif
+        if let sampleReview { finishBatch(sampleReview, number: current) }
+        #else
+        let previous = results
         let roots = roots
         task = Task.detached(priority: .utility) { [self] in
-            guard let disk = try? DeveloperDisk() else {
+            guard let disk = try? DeveloperDisk(roots: roots) else {
                 var result = DevBatchReview()
                 for item in items { result.keep(item, ReviewBlock.notLocal.message) }
                 await finishBatch(result, number: current)
                 return
             }
-            let verifier = DevVerifier(disk: disk, retention: retention, now: Date(), extraRoots: roots)
-            let result = verifier.review(items, in: inventory.items) { snapshot, type in
+            let verifier = DevVerifier(disk: disk, retention: retention, now: Date())
+            let result = verifier.review(items, in: inventory.items, continuing: previous) { snapshot, type in
                 Task { @MainActor in
                     guard number == current, checking, snapshot.checked >= completed else { return }
                     updateBatch(snapshot)
@@ -288,14 +348,15 @@ final class DevModel {
             }
             await finishBatch(result, number: current)
         }
+        #endif
     }
 
-    func stopBatchCheck() {
-        guard case .batch = page, checking else { return }
+    func pauseBatchCheck() {
+        guard case .batch = page, check == .batch else { return }
         task?.cancel()
         number += 1
         task = nil
-        checking = false
+        check = nil
     }
 
     func leaveReview() {
@@ -308,19 +369,19 @@ final class DevModel {
     private func finishBatch(_ result: DevBatchReview, number: Int) {
         guard self.number == number else { return }
         task = nil
-        checking = false
+        check = nil
+        let available = Set(result.plans.map(\.item.id))
+        selected = selected.filter { available.contains($0.key) }
         updateBatch(result)
     }
 
     private func updateBatch(_ result: DevBatchReview) {
         completed = result.checked
-        verifiedBytes = result.space.bytes
-        batch = result.plans
-        kept = result.kept
+        results = result
     }
 
     func inspect(_ entry: DevPlan) {
-        stopBatchCheck()
+        guard case .batch = page, batch.contains(entry) else { return }
         plan = entry
         acknowledged = false
         if case .folder = entry.proof { page = .detail(entry.item) }
@@ -330,7 +391,7 @@ final class DevModel {
     func leaveItem(_ item: DevArtifact) {
         if batchCount == 0 { openGroup(item.kind) }
         else {
-            if checking { stop() }
+            if check == .item { stop() }
             plan = nil
             message = nil
             acknowledged = false
@@ -343,11 +404,32 @@ final class DevModel {
         else { page = .detail(item) }
     }
 
-    var selectedPlans: [DevPlan] { batch.filter { selected.contains($0.item.path) } }
+    var selectedPlans: [DevPlan] { batch.compactMap { selected[$0.item.id] } }
+
+    func select(_ entries: [DevPlan], include: Bool, replacing: Bool = false) {
+        acknowledged = false
+        var choices = replacing ? [:] : selected
+        for entry in entries { choices[entry.item.id] = include ? entry : nil }
+        selected = choices
+    }
+
+    func applyFiles(_ paths: Set<String>) {
+        guard case .contents = page, let plan, case .files = plan.proof else { return }
+        let choice = plan.selectingFiles(paths)
+        guard paths.isEmpty || choice != nil else { return }
+        acknowledged = false
+        if batch.contains(plan) {
+            selected[plan.item.id] = choice
+            leaveItem(plan.item)
+        } else if let choice {
+            self.plan = choice
+            page = .confirm
+        }
+    }
 
     func reviewSelection() {
         guard case .batch(let kind) = page, !selectedPlans.isEmpty else { return }
-        stopBatchCheck()
+        pauseBatchCheck()
         acknowledged = false
         page = .batchConfirm(kind)
     }
@@ -357,6 +439,7 @@ final class DevModel {
         let chosen = selectedPlans
         guard kind == scope, chosen.count == selected.count,
               chosen.allSatisfy({ kind == nil || $0.item.kind == kind }),
+              batch.allSatisfy({ selected[$0.item.id]?.matches($0) ?? true }),
               DevBatchReview.canConfirm(chosen, retention: retention, roots: roots) else { return }
         execute(chosen)
     }
@@ -365,6 +448,16 @@ final class DevModel {
         guard let plan, case .detail(let item) = page, plan.item == item, !checking else { return }
         acknowledged = false
         page = .confirm
+    }
+
+    func cancelConfirmation() {
+        acknowledged = false
+        switch page {
+        case .batchConfirm(let kind): page = .batch(kind)
+        case .confirm:
+            if let plan { page = plan.selectedFiles == nil ? .detail(plan.item) : .contents }
+        default: break
+        }
     }
 
     func confirm(retention: Retention) {
@@ -414,6 +507,8 @@ final class DevModel {
         else { scanStatus = "Checking local storage…" }
     }
 
+    func previewFailure() { finish(nil, number: number) }
+
     func preview(_ verified: DevPlan) {
         page = .detail(verified.item)
         plan = verified
@@ -423,13 +518,14 @@ final class DevModel {
         clearReview()
         scope = all ? nil : entries.first?.item.kind
         page = .batch(scope)
-        kept = excluded
-        completed = entries.count + excluded.count
-        checking = checkingType != nil
+        for entry in entries { results.include(entry) }
+        for row in excluded { results.keep(row.item, row.reason) }
+        reviewItems = all ? inventory?.items ?? [] : entries.map(\.item) + excluded.map(\.item)
+        reviewRetention = entries.first?.retention ?? Retention()
+        completed = results.checked
+        check = checkingType == nil ? nil : .batch
         checkedKind = checkingType
-        batchCount = checking ? completed + 21 : completed
-        batch = entries
-        verifiedBytes = entries.reduce(0) { $0 + $1.space.bytes }
+        batchCount = checking ? max(reviewItems.count, completed + 1) : completed
     }
     #endif
 }
